@@ -5170,10 +5170,10 @@ internal sealed partial class SelfTestRunner
     /// :29-31). A stoops to the body on the ground (<see cref="ReachDown"/>, a player squats; standing it is 1.3 m of
     /// arm) and both hands on it lift them (CharacterInteractible.Interact :114-124, RPCA_StartCarry,
     /// CharacterCarrying.cs:56). A worn pack drops at their torso (:59-67), where the game shows it. A stands, grips
-    /// open, and the host stays carried for <see cref="MpCarryHold"/>; then a grip on the carried host drops them
+    /// open, and the host stays carried for <paramref name="keep"/> s; then a grip on the carried host drops them
     /// (Interact :116-119).
     /// </summary>
-    IEnumerator MpCarry()
+    IEnumerator MpCarry(float keep = MpCarryHold)
     {
         var c = Character.localCharacter;
         var host = Host();
@@ -5266,7 +5266,7 @@ internal sealed partial class SelfTestRunner
         var rise = StandUp(true);
         while (c.data.carriedPlayer == host && rise.MoveNext())
             yield return rise.Current;
-        while (Now - carriedFrom < MpCarryHold && c.data.carriedPlayer == host)
+        while (Now - carriedFrom < keep && c.data.carriedPlayer == host)
             yield return null;
         if (c.data.carriedPlayer != host)
         {
@@ -5303,7 +5303,7 @@ internal sealed partial class SelfTestRunner
         Script(false).Grip = 0f;
         if (stepOk)
             stepNote = F(
-                $"{nudge}stooped, lifted{(pack ? ", pack dropped" : "")}, carried {MpCarryHold:0.#} s standing, put down"
+                $"{nudge}stooped, lifted{(pack ? ", pack dropped" : "")}, carried {keep:0.#} s standing, put down"
             );
     }
 

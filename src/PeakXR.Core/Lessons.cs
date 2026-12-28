@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace PeakXR.Core;
 
@@ -24,11 +25,18 @@ public sealed class LessonStep
     /// <summary>What to do; goes through <see cref="LessonTable.Fill"/> before it is shown.</summary>
     public readonly string Sentence;
 
-    public LessonStep(string id, string title, string sentence)
+    /// <summary>How often it is to be done before it counts: <see cref="Hard"/> for a move that hangs on where the hand is
+    /// and when it opens or closes while something moves, which works once by luck; 1 for the rest.</summary>
+    public readonly int Times;
+
+    public const int Hard = 3;
+
+    public LessonStep(string id, string title, string sentence, int times = 1)
     {
         Id = id;
         Title = title;
         Sentence = sentence;
+        Times = times;
     }
 }
 
@@ -77,6 +85,9 @@ public static class LessonTable
     public const string EndLesson = "End lesson";
     public const string Leave = "Leave";
 
+    /// <summary>How often a step was done, of how often it is to be.</summary>
+    public const string Count = "{done} / {times}";
+
     /// <summary>Stands in a sentence for the ping button, which differs per controller (#448).</summary>
     const string PingButton = "{ping}";
 
@@ -122,7 +133,8 @@ public static class LessonTable
                 new(
                     "throw",
                     "Throw it",
-                    "Swing your arm and open your hand, or hold the drop button and let go."
+                    "Swing your arm and open your hand, or hold the drop button and let go.",
+                    LessonStep.Hard
                 ),
                 new("belt", "Put one on your belt", "Open your hand over a belt slot."),
                 new(
@@ -152,11 +164,22 @@ public static class LessonTable
                     "Pull hand over hand, on vines too. Lean with the swing to swing higher."
                 ),
                 new(
+                    "rope-to-rock",
+                    "From the rope to the rock",
+                    "Hold the rock with one hand, then let the rope go. Same on vines and chains.",
+                    LessonStep.Hard
+                ),
+                new(
                     "piton",
                     "Set a piton",
                     "Hold the trigger and press it to the rock until it sits."
                 ),
-                new("hang", "Hang from it", "Grip its handle to rest. Open your hand to let go."),
+                new(
+                    "hang",
+                    "Hang from it",
+                    "Grip its handle to rest. Open your hand to let go.",
+                    LessonStep.Hard
+                ),
             },
             "Hold the trigger and strike the piton with your free hand to set it sooner."
         ),
@@ -189,7 +212,7 @@ public static class LessonTable
             LessonId.Team,
             "Team",
             "ping, feed, carry",
-            "ScoutIcon",
+            "ScoutHiker",
             new LessonStep[]
             {
                 new("ping", "Ping", "Point your hand and tap {ping}."),
@@ -203,8 +226,18 @@ public static class LessonTable
                     "Feed your friend",
                     "Hold the food out to their face until the ring fills."
                 ),
-                new("web", "Free them from the web", "Hold an open palm out to them."),
-                new("carry", "Carry them", "Grip them with both hands and stand up."),
+                new(
+                    "web",
+                    "Free them from the web",
+                    "Hold an open palm out to them, then lower it.",
+                    LessonStep.Hard
+                ),
+                new(
+                    "carry",
+                    "Carry them",
+                    "Grip them with both hands and stand up. Grip them again to put them down.",
+                    LessonStep.Hard
+                ),
             },
             "Talk with a hand at your mouth. Cover your mouth with a flat palm to mute.",
             "Press a bandage to a friend's chest to heal them. Stuck in a web? Shake both hands hard.",
@@ -220,7 +253,8 @@ public static class LessonTable
                 new(
                     "launcher",
                     "Shoot a rope",
-                    "Grip its front with your free hand to aim, then shoot the rock."
+                    "Grip its front with your free hand to aim, then shoot the rock.",
+                    LessonStep.Hard
                 ),
                 new(
                     "parasol",
@@ -238,6 +272,20 @@ public static class LessonTable
     };
 
     public static Lesson Get(LessonId id) => All[(int)id];
+
+    /// <summary>The <see cref="Count"/> beside a step's name. Allocates; call when it changes.</summary>
+    public static string Counted(string count, int done, int times) =>
+        count
+            .Replace(
+                "{done}",
+                done.ToString(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal
+            )
+            .Replace(
+                "{times}",
+                times.ToString(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal
+            );
 
     /// <summary>The sentence with the ping hand's side and button name, as printed on the controller in hand. A null
     /// <paramref name="pingGlyph"/> (a Vive wand or WMR clicks its pad, <see cref="ControllerLabels.PrintedGlyph"/>)
@@ -261,7 +309,7 @@ public enum LessonPhase : byte
     /// <summary>Waiting for the player to do the current step.</summary>
     Step,
 
-    /// <summary>The step was done: the success cue plays before the next one.</summary>
+    /// <summary>The step was done, or one of its times: the success cue plays before the next one.</summary>
     Confirm,
 
     /// <summary>Every step done or skipped: the tips stay until the lesson is stopped.</summary>
@@ -286,6 +334,9 @@ public sealed class LessonFlow
     /// <summary>Steps the player did, without the skipped ones.</summary>
     public int Completed { get; private set; }
 
+    /// <summary>How often the player has done the current step, of <see cref="LessonStep.Times"/>.</summary>
+    public int Times { get; private set; }
+
     /// <summary>Null without a lesson and after its last step.</summary>
     public LessonStep Step =>
         Phase is LessonPhase.Step or LessonPhase.Confirm ? Lesson.Steps[Index] : null;
@@ -300,7 +351,7 @@ public sealed class LessonFlow
     public void Stop()
     {
         Lesson = null;
-        Index = Completed = 0;
+        Index = Completed = Times = 0;
         Phase = LessonPhase.None;
     }
 
@@ -308,12 +359,13 @@ public sealed class LessonFlow
     {
         if (Phase != LessonPhase.Step)
             return;
-        Completed++;
+        if (++Times == Step.Times)
+            Completed++;
         Phase = LessonPhase.Confirm;
         timer = ConfirmSeconds;
     }
 
-    /// <summary>Skips the step; in the pause after a finished one, only the pause.</summary>
+    /// <summary>Skips the step with all its times; in the pause after a finished one, only the pause.</summary>
     public void Skip()
     {
         if (Phase is LessonPhase.Step or LessonPhase.Confirm)
@@ -325,22 +377,27 @@ public sealed class LessonFlow
         if (Phase != LessonPhase.Confirm)
             return;
         timer -= dt;
-        if (timer <= 0f)
+        if (timer > 0f)
+            return;
+        if (Times < Step.Times)
+            Phase = LessonPhase.Step;
+        else
             Next();
     }
 
-    /// <summary>0..1 for the board's bar; <paramref name="partial"/> is how much of the current step is done.</summary>
+    /// <summary>0..1 for the board's bar; <paramref name="partial"/> is how much of the current time is done.</summary>
     public float Progress(float partial) =>
         Phase switch
         {
             LessonPhase.None => 0f,
             LessonPhase.Done => 1f,
-            _ => Math.Clamp((Index + partial) / Lesson.Steps.Count, 0f, 1f),
+            _ => Math.Clamp((Index + (Times + partial) / Step.Times) / Lesson.Steps.Count, 0f, 1f),
         };
 
     void Next()
     {
         Index++;
+        Times = 0;
         Phase = Index < Lesson.Steps.Count ? LessonPhase.Step : LessonPhase.Done;
     }
 }

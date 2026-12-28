@@ -137,7 +137,7 @@ public class LessonTests
     [InlineData(false)]
     public void LastStep_LeadsToDone_AndStaysThere(bool skipLast)
     {
-        var flow = Started();
+        var flow = Started(LessonId.Camp);
         while (flow.Index < flow.Lesson.Steps.Count - 1)
             flow.Skip();
         if (skipLast)
@@ -182,6 +182,92 @@ public class LessonTests
         Assert.Equal(0, flow.Completed);
     }
 
+    /// <summary>A flow at the step called <paramref name="id"/>.</summary>
+    static LessonFlow At(LessonId lesson, string id)
+    {
+        var flow = Started(lesson);
+        while (flow.Step.Id != id)
+            flow.Skip();
+        return flow;
+    }
+
+    [Fact]
+    public void HardMoves_AreDoneThreeTimes_TheOthersOnce()
+    {
+        var hard = LessonTable.All.SelectMany(l => l.Steps).Where(s => s.Times != 1).ToList();
+        Assert.All(hard, step => Assert.Equal(LessonStep.Hard, step.Times));
+        Assert.Equal(
+            new[] { "carry", "hang", "launcher", "rope-to-rock", "throw", "web" },
+            hard.Select(s => s.Id).Order(StringComparer.Ordinal)
+        );
+    }
+
+    [Fact]
+    public void Count_NamesBothNumbers() =>
+        Assert.Equal("2 / 3", LessonTable.Counted(LessonTable.Count, 2, 3));
+
+    [Fact]
+    public void HardMove_ConfirmsEveryTime_AndMovesOnAfterTheLast()
+    {
+        var flow = At(LessonId.Climbing, "rope-to-rock");
+        int index = flow.Index;
+        for (int time = 1; time <= LessonStep.Hard; time++)
+        {
+            Assert.Equal(time - 1, flow.Times);
+            flow.Succeed();
+            Assert.Equal(LessonPhase.Confirm, flow.Phase);
+            Assert.Equal(time, flow.Times);
+            // Held on during the confirm: nothing more counts.
+            flow.Succeed();
+            Assert.Equal(time, flow.Times);
+            Assert.Equal(time == LessonStep.Hard ? 1 : 0, flow.Completed);
+            Assert.Equal(index, flow.Index);
+            flow.Tick(LessonFlow.ConfirmSeconds);
+            Assert.Equal(LessonPhase.Step, flow.Phase);
+        }
+        Assert.Equal(index + 1, flow.Index);
+        Assert.Equal(0, flow.Times);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Skip_LeavesTheWholeHardMove(bool confirming)
+    {
+        var flow = At(LessonId.Climbing, "rope-to-rock");
+        int index = flow.Index;
+        flow.Succeed();
+        if (!confirming)
+            flow.Tick(LessonFlow.ConfirmSeconds);
+        flow.Skip();
+        Assert.Equal(LessonPhase.Step, flow.Phase);
+        Assert.Equal(index + 1, flow.Index);
+        Assert.Equal(0, flow.Times);
+        Assert.Equal(0, flow.Completed);
+    }
+
+    [Fact]
+    public void Progress_CoversTheRepetitions()
+    {
+        var flow = At(LessonId.Tools, "launcher"); // the first of 3 steps
+        TestUtil.Near(0.5f / 9f, flow.Progress(0.5f));
+        flow.Succeed();
+        TestUtil.Near(1f / 9f, flow.Progress(0f));
+        flow.Tick(LessonFlow.ConfirmSeconds);
+        TestUtil.Near(1.5f / 9f, flow.Progress(0.5f));
+        flow.Succeed();
+        flow.Tick(LessonFlow.ConfirmSeconds);
+        flow.Succeed();
+        TestUtil.Near(1f / 3f, flow.Progress(0f));
+        flow.Tick(LessonFlow.ConfirmSeconds);
+        TestUtil.Near(1f / 3f, flow.Progress(0f));
+        // Stopped in the middle, the count goes too.
+        flow = At(LessonId.Tools, "launcher");
+        flow.Succeed();
+        flow.Start(LessonId.Tools);
+        Assert.Equal(0, flow.Times);
+    }
+
     [Fact]
     public void Start_InTheMiddleOfAnotherLesson_BeginsAtItsFirstStep()
     {
@@ -196,13 +282,13 @@ public class LessonTests
     [Fact]
     public void Progress_CountsStepsAndThePartOfTheCurrentOne()
     {
-        var flow = Started(); // 4 steps
+        var flow = Started(LessonId.FirstSteps); // 6 steps
         TestUtil.Near(0f, flow.Progress(0f));
-        TestUtil.Near(0.125f, flow.Progress(0.5f));
+        TestUtil.Near(0.5f / 6f, flow.Progress(0.5f));
         Assert.Equal(0f, flow.Progress(-1f));
         Assert.Equal(1f, flow.Progress(9f));
-        flow.Skip();
-        flow.Skip();
+        for (int i = 0; i < 3; i++)
+            flow.Skip();
         TestUtil.Near(0.5f, flow.Progress(0f));
     }
 }

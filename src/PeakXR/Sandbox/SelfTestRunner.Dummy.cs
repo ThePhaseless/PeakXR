@@ -215,7 +215,7 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.kick-mode", 85f, KickModeAsHost);
         // Off the lip of the look-down's step before carry: left there A carried from the foot of the face (combined run).
         yield return WarpHome();
-        yield return DummyStep("dummy.carry", 90f, () => OnFlatGround("carry", MpCarry));
+        yield return DummyStep("dummy.carry", 90f, () => OnFlatGround("carry", () => MpCarry()));
         yield return DummyStep("dummy.feed-lying", 180f, FeedLying);
         yield return HostWake();
         yield return DummyStep("dummy.feed-dagger-dwell", 120f, FeedDaggerDwell);

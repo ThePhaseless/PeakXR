@@ -12,6 +12,7 @@ using PeakXR.Interact.Lights;
 using PeakXR.Interact.Physical;
 using PeakXR.Inventory;
 using PeakXR.Social;
+using PeakXR.UI.Common;
 using PeakXR.UI.Guide;
 using PeakXR.UI.Settings;
 using PeakXR.UI.World;
@@ -478,10 +479,11 @@ internal sealed partial class SelfTestRunner
         JudgeBoard(board, "tips", fails, notes);
         yield return ShotAt("vr-701-tips", CentreOf(board.Plate.transform));
 
+        yield return BoardFromBehind(board, lesson, fails);
         yield return LargeBoard(run, lesson, fails, notes);
         Conclude(fails, notes);
 
-        IEnumerator Act(string id, Func<bool> done)
+        IEnumerator Act(string id, int time, Func<bool> done)
         {
             if (run.Flow.Index == 2)
             {
@@ -495,39 +497,75 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Plays the running lesson from its first step to its tips. Each step must still be open 1 s after it began,
-    /// so nothing but <paramref name="act"/> (the step's id, and whether it is done) can have completed it, and must be done
-    /// after that. Fails the self-test step otherwise.</summary>
-    IEnumerator PlayLesson(TrainingRun run, Func<string, Func<bool>, IEnumerator> act)
+    /// <summary>Plays the running lesson from its first step to its tips, each step as often as it asks for
+    /// (<see cref="LessonStep.Times"/>). Each time must still be open 1 s after it began, with the player as the time before
+    /// left them (a grip held on, a friend on the back), so nothing but <paramref name="act"/> (the step's id, which time it
+    /// is, and whether it is done) can have completed it, and must be done after that. A hard step is not over before its
+    /// last time. <paramref name="rest"/> lets go again after each time of one, and a shot shows the board before the
+    /// last. Fails the self-test step otherwise.</summary>
+    IEnumerator PlayLesson(
+        TrainingRun run,
+        Func<string, int, Func<bool>, IEnumerator> act,
+        Func<string, IEnumerator> rest = null
+    )
     {
         for (int i = 0; i < run.Flow.Lesson.Steps.Count; i++)
         {
-            string id = run.Flow.Lesson.Steps[i].Id;
-            yield return WaitFor(
-                () => run.Flow.Phase == LessonPhase.Step && run.Flow.Index == i,
-                4f
-            );
-            yield return Wait(1f);
-            if (run.Flow.Phase != LessonPhase.Step || run.Flow.Index != i)
+            var step = run.Flow.Lesson.Steps[i];
+            for (int n = 0; n < step.Times; n++)
             {
-                Fail($"step {id} was over before its action ({run.Flow.Phase} {run.Flow.Index})");
-                yield break;
+                string id = step.Times > 1 ? $"{step.Id} {n + 1} of {step.Times}" : step.Id;
+                bool Over() =>
+                    run.Flow.Phase != LessonPhase.Step
+                    || run.Flow.Index != i
+                    || run.Flow.Times != n;
+                yield return WaitFor(() => !Over(), 4f);
+                yield return Wait(1f);
+                if (n > 0 && !Over() && rest != null)
+                    yield return rest(step.Id);
+                if (stepOk && Over())
+                    Fail(
+                        $"over before its action ({run.Flow.Phase} {run.Flow.Index}, done {run.Flow.Times})"
+                    );
+                if (stepOk && n > 0 && n == step.Times - 1)
+                    yield return BoardCounts(run, step, n);
+                if (stepOk)
+                    yield return act(step.Id, n, Over);
+                if (stepOk)
+                    yield return WaitFor(Over, 1f);
+                if (stepOk && !Over())
+                    Fail("its action does not complete it " + stepSkip);
+                if (!stepOk)
+                {
+                    failNote = $"lesson step {id}: {failNote}";
+                    yield break;
+                }
             }
-            bool Over() => run.Flow.Phase != LessonPhase.Step || run.Flow.Index != i;
-            yield return act(id, Over);
-            if (!stepOk)
-            {
-                failNote = $"lesson step {id}: {failNote}";
-                yield break;
-            }
-            yield return WaitFor(Over, 1f);
-            if (!Over())
-            {
-                Fail($"its action does not complete step {id}");
-                yield break;
-            }
+            if (step.Times > 1 && rest != null)
+                yield return rest(step.Id);
         }
         yield return WaitFor(() => run.Flow.Phase == LessonPhase.Done, 3f);
+    }
+
+    /// <summary>The board says how often the step was done, inside its outline, and its bar has moved on with it.</summary>
+    IEnumerator BoardCounts(TrainingRun run, LessonStep step, int done)
+    {
+        var fails = new List<string>();
+        string want = LessonTable.Counted(LessonTable.Count, done, step.Times);
+        if (run.Board.CountShown(run.Flow.Index) != want)
+            fails.Add($"the board counts {run.Board.CountShown(run.Flow.Index)}, want {want}");
+        BarTells(
+            run,
+            (run.Flow.Index + (float)done / step.Times) / run.Flow.Lesson.Steps.Count,
+            fails
+        );
+        JudgeBoard(run.Board, want, fails, new List<string>());
+        // From the front.
+        yield return WarpTo(OnIsland(TrainingIsland.Stand(run.Flow.Lesson.Id)));
+        yield return TurnToward(CentreOf(run.Board.Plate.transform), "at the board");
+        yield return ShotAt("vr-board-count-" + step.Id, CentreOf(run.Board.Plate.transform));
+        if (fails.Count > 0)
+            Fail(string.Join("; ", fails));
     }
 
     /// <summary>What a player does for a step of First steps, until <paramref name="done"/>.</summary>
@@ -689,6 +727,27 @@ internal sealed partial class SelfTestRunner
         return inside;
     }
 
+    /// <summary>Behind the board no text shows, which would read mirrored; before it all of them do again.</summary>
+    IEnumerator BoardFromBehind(LessonBoard board, LessonId lesson, List<string> fails)
+    {
+        var middle = CentreOf(board.Plate.transform);
+        var stand = OnIsland(TrainingIsland.Stand(lesson));
+        int Shown() =>
+            board
+                .Plate.GetComponentsInChildren<Graphic>()
+                .Count(g => g is not CutPlate && g.canvasRenderer.GetAlpha() > 0f);
+        int before = Shown();
+        yield return WarpTo(middle + Flat(middle - stand) * 1.5f);
+        yield return TurnToward(middle, "behind the board");
+        if (Shown() != 0)
+            fails.Add($"{Shown()} of {before} parts of the board show from behind it");
+        yield return ShotAt("vr-701-behind", middle);
+        yield return WarpTo(stand);
+        yield return TurnToward(middle, "at the board");
+        if (Shown() != before)
+            fails.Add($"{Shown()} of {before} parts of the board show from the front again");
+    }
+
     /// <summary>The lesson again with <c>UI.TextScale</c> at its largest.</summary>
     IEnumerator LargeBoard(TrainingRun run, LessonId lesson, List<string> fails, List<string> notes)
     {
@@ -791,7 +850,7 @@ internal sealed partial class SelfTestRunner
             int slot = -1;
             yield return PlayLesson(
                 run,
-                (id, _) => DoHandsStep(id, left, () => slot, found => slot = found)
+                (id, time, _) => DoHandsStep(id, time, left, () => slot, found => slot = found)
             );
             if (!stepOk)
             {
@@ -857,7 +916,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>What a player does for a step of Hands and items with the <paramref name="left"/> hand; the pack goes to the
     /// other one. The belt step tells the pack step its body slot.</summary>
-    IEnumerator DoHandsStep(string step, bool left, Func<int> slot, Action<int> stowedAt)
+    IEnumerator DoHandsStep(string step, int time, bool left, Func<int> slot, Action<int> stowedAt)
     {
         var c = Character.localCharacter;
         var campfire = IslandBuild.World(0f, 0f);
@@ -877,7 +936,7 @@ internal sealed partial class SelfTestRunner
                 yield return MoveTo(left, () => ChestFront(), 0.4f);
                 yield return Wait(0.3f);
                 string hold =
-                    $"grip {PhysicalInteraction.HandAction(left)}, lets go of it {PhysicalInteraction.GripHolds(left)}, taken by {PhysicalInteraction.HeldReleaseTaker(left, out _)?.GetType().Name ?? "nothing"}, {StanceNote()}";
+                    $"grip {PhysicalInteraction.HandAction(left)}, lets go of it {PhysicalInteraction.GripHolds(left)}, taken by {PhysicalInteraction.HeldReleaseTaker(left, out _)?.GetType().Name ?? "nothing"}, item in the left hand {LocalHold.ItemInLeftHand}, ReleaseToDrop {InteractConfig.Instance.ReleaseToDrop}, {StanceNote()}";
                 yield return GripTo(left, 0f, 0.4f);
                 yield return Until(
                     () => HeldItem() == null,
@@ -889,6 +948,10 @@ internal sealed partial class SelfTestRunner
                 yield return TakeApple(left, onSand: true);
                 break;
             case "throw":
+                if (time > 0)
+                    yield return TakeApple(left, onSand: false);
+                if (!stepOk)
+                    yield break;
                 yield return TurnToward(campfire, "to throw");
                 if (!left)
                 {
@@ -963,20 +1026,39 @@ internal sealed partial class SelfTestRunner
         yield return TakeLying(left, apple, OnIsland(TrainingIsland.Stand(LessonId.Hands)));
     }
 
+    /// <summary>On the item's <paramref name="side"/>, facing it, the head at most a hand's width over <paramref name="back"/> metres off:
+    /// an apple rolls on over the sand, and the body does not always settle where the warp put it. A step after it then, as
+    /// a player takes.</summary>
+    IEnumerator StandBefore(Item item, Vector3 side, float back)
+    {
+        float step = back;
+        for (int tries = 0; tries < 3; tries++)
+        {
+            yield return WarpTo(item.Center() + side * step);
+            yield return TurnToward(item.Center(), "at the item");
+            float over = FlatDistance(VRRig.Instance.Head.position, item.Center()) - back;
+            if (over < 0.1f)
+                break;
+            Plugin.Log.LogInfo(F($"[selftest] {over:0.00} m too far off {item.name}: a step in"));
+            step -= over;
+        }
+    }
+
     /// <summary><paramref name="back"/> metres from the item, on the side of <paramref name="stand"/>, and it into the <paramref name="left"/>
     /// hand.</summary>
     IEnumerator TakeLying(bool left, Item item, Vector3 stand, float back = 0.7f)
     {
         var last = item.Center();
-        yield return WarpTo(last + Flat(stand - last) * back);
-        yield return TurnToward(last, "at the item");
+        yield return StandBefore(item, Flat(stand - last), back);
         yield return OpenFirst(left);
         // Bending in over it too: a suitcase keeps the body off what lies in it.
         yield return Sampled(
             ReachDown(
                 left,
                 () =>
-                    item != null && item.itemState == ItemState.Ground ? last = item.Center() : last,
+                    item != null && item.itemState == ItemState.Ground
+                        ? last = item.Center()
+                        : last,
                 0.6f
             ),
             () => LeanToFollow(left)
@@ -1012,9 +1094,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         // From the shore, past the table.
-        var lies = pack.Center();
-        yield return WarpTo(lies + Flat(lies - IslandBuild.World(0f, 0f)) * 0.75f);
-        yield return TurnToward(lies, "at the pack");
+        yield return StandBefore(pack, Flat(pack.Center() - IslandBuild.World(0f, 0f)), 0.75f);
         yield return ShoulderWearFrom(!left, pack);
         if (!stepOk)
             yield break;
@@ -1065,9 +1145,8 @@ internal sealed partial class SelfTestRunner
     const float RopeEndLow = 0.4f;
     const float RopeEndHigh = 1.4f;
 
-    /// <summary>The game takes a segment up to 39 degrees off the vertical; a rope that hangs still has none near
-    /// that.</summary>
-    const float RopeSlantMost = 25f;
+    /// <summary>As high as a standing player's hand comes, over the ground.</summary>
+    const float RopeReach = 2.2f;
 
     /// <summary>
     /// vr.703: Climbing from its row in Help. The rope hangs down the rock, spooled out and off the sand, 7 s after the
@@ -1099,6 +1178,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         var run = TrainingRun.Current;
         yield return Wait(7f);
+        testRope = AtCliff<RopeAnchorWithRope>().Select(anchor => anchor.rope).FirstOrDefault();
+        if (testRope != null)
+            yield return RopeStill();
         JudgeRope(fails, notes);
         Plugin.Log.LogInfo("[selftest] vr.703: " + string.Join("; ", notes));
         var beside =
@@ -1109,11 +1191,11 @@ internal sealed partial class SelfTestRunner
             ) / 2f;
         yield return ShotAt("vr-703-station", beside, 4f);
 
-        yield return PlayLesson(run, DoClimbingStep);
+        yield return PlayLesson(run, DoClimbingStep, _ => OffTheCliff());
         if (!stepOk)
             yield break;
-        if (run.Flow.Completed != 4 || !run.Board.TipsShown)
-            fails.Add($"{run.Flow.Completed} of 4 steps done, tips {run.Board.TipsShown}");
+        if (run.Flow.Completed != 5 || !run.Board.TipsShown)
+            fails.Add($"{run.Flow.Completed} of 5 steps done, tips {run.Board.TipsShown}");
         run.EndLesson();
         yield return Wait(0.5f);
         NothingAtCliff("after the lesson", fails);
@@ -1121,7 +1203,7 @@ internal sealed partial class SelfTestRunner
         if (!TrainingRun.Begin(lesson))
             fails.Add("the lesson does not start again");
         yield return WaitFor(() => Running(lesson), 6f);
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             run.Flow.Skip();
             yield return Frames(2);
@@ -1168,6 +1250,7 @@ internal sealed partial class SelfTestRunner
             return;
         }
         float end = float.MaxValue,
+            lowest = float.MaxValue,
             nearest = float.MaxValue,
             farthest = float.MinValue;
         // From this far before a segment, so one inside the rock is seen too.
@@ -1180,35 +1263,63 @@ internal sealed partial class SelfTestRunner
                 .World(at.x - TrainingIsland.Centre.X, at.z - TrainingIsland.Centre.Z)
                 .y;
             end = Mathf.Min(end, at.y - ground);
+            lowest = Mathf.Min(lowest, at.y);
             float gap = Terrain(at - outward * before, outward, before + 5f, out var rock)
                 ? rock.distance - before
                 : float.MaxValue;
             nearest = Mathf.Min(nearest, gap);
             farthest = Mathf.Max(farthest, gap);
         }
-        // Hanging still, every segment a hand reaches for can be taken (RopeSegment.IsInteractible, RopeSegment.cs:49-58).
-        float slant = testRope
+        // Hanging still, every segment a standing player reaches for can be taken (RopeSegment.IsInteractible,
+        // RopeSegment.cs:49-56), but for the lowest, whose slant is left over from the spooling (LessonClimbing.RopeClear).
+        int flat = testRope
             .GetRopeSegments()
-            .Max(segment => Vector3.Angle(segment.up, Vector3.up));
+            .Count(segment =>
+                segment.position.y > lowest
+                && segment.position.y - lowest + end < RopeReach
+                && !segment.GetComponent<RopeSegment>().IsInteractible(Character.localCharacter)
+            );
+        var slants = testRope
+            .GetRopeSegments()
+            .Select(segment =>
+                (
+                    Up: segment.position.y - lowest + end,
+                    Slant: Vector3.Angle(segment.up, Vector3.up),
+                    Out: Vector3.Dot(segment.position - anchors[0].transform.position, outward),
+                    Side: Vector3.Dot(
+                        segment.position - anchors[0].transform.position,
+                        Vector3.Cross(Vector3.up, outward)
+                    ),
+                    Lean: Vector3.Dot(segment.up, outward),
+                    LeanSide: Vector3.Dot(segment.up, Vector3.Cross(Vector3.up, outward)),
+                    Speed: segment.GetComponent<Rigidbody>().linearVelocity.magnitude
+                )
+            )
+            .ToList();
+        Plugin.Log.LogInfo(
+            "[selftest] vr.703 rope, height, slant, out, side, lean out, lean side, m/s: "
+                + string.Join(
+                    ", ",
+                    slants.Select(at =>
+                        F(
+                            $"[{at.Up:0.00} {at.Slant:0} {at.Out:0.00} {at.Side:0.00} {at.Lean:0.00} {at.LeanSide:0.00} {at.Speed:0.00}]"
+                        )
+                    )
+                )
+        );
+
         string note = F(
-            $"rope of {testRope.SegmentCount} segments: end {end:0.00} m over the ground, {nearest:0.00} to {farthest:0.00} m before the rock, at most {slant:0} deg off the vertical"
+            $"rope of {testRope.SegmentCount} segments: end {end:0.00} m over the ground, {nearest:0.00} to {farthest:0.00} m before the rock, {flat} in reach too flat to take"
         );
         notes.Add(note);
-        if (
-            end is < RopeEndLow or > RopeEndHigh
-            || nearest < -0.1f
-            || farthest > 1f
-            || slant > RopeSlantMost
-        )
+        if (end is < RopeEndLow or > RopeEndHigh || nearest < -0.1f || farthest > 1f || flat > 0)
             fails.Add(note);
     }
 
     /// <summary>What a player does for a step of Climbing, until <paramref name="done"/>.</summary>
-    IEnumerator DoClimbingStep(string step, Func<bool> done)
+    IEnumerator DoClimbingStep(string step, int time, Func<bool> done)
     {
         bool left = VRInput.LeftHanded;
-        var c = Character.localCharacter;
-        var rig = VRRig.Instance;
         switch (step)
         {
             case "rock":
@@ -1217,15 +1328,14 @@ internal sealed partial class SelfTestRunner
                     yield return ClimbRock(left, done);
                 break;
             case "rope":
-                if (testRope == null)
-                {
-                    Fail("no rope to climb");
-                    yield break;
-                }
-                var hold = NearestRopeSegment(rig.Head.position, out _).position;
-                yield return WarpTo(hold - LessonClimbing.Outward * 0.5f);
-                yield return TurnToward(hold, "at the rope");
-                yield return ClimbTestRope(left, done);
+                yield return StandAtRope();
+                if (stepOk)
+                    yield return ClimbTestRope(left, done);
+                break;
+            case "rope-to-rock":
+                yield return StandAtRope();
+                if (stepOk)
+                    yield return RopeToRock(time % 2 == 0 ? left : !left, done);
                 break;
             case "piton":
                 yield return SetPiton(left, done);
@@ -1245,7 +1355,16 @@ internal sealed partial class SelfTestRunner
                     yield return WaitFor(done, 2f);
                 break;
         }
-        // Down again here: LetGoAll goes back to the airport's spawn. Open first: a closed hand on its way to rest climbs.
+        // A step done more than once holds on, for PlayLesson to see that this does not count again.
+        if (stepOk && step is not ("rope-to-rock" or "hang"))
+            yield return OffTheCliff();
+    }
+
+    /// <summary>Down again at the cliff: <see cref="LetGoAll"/> goes back to the airport's spawn. The hands open first: a
+    /// closed one on its way to rest climbs.</summary>
+    IEnumerator OffTheCliff()
+    {
+        var c = Character.localCharacter;
         Script(true).Grip = Script(false).Grip = 0f;
         yield return Wait(0.5f);
         if (c.data.isClimbingAnything || c.data.currentClimbHandle != null)
@@ -1303,6 +1422,48 @@ internal sealed partial class SelfTestRunner
             yield return PullDown(hand, 0.4f, 0.6f);
             yield return Wait(0.3f);
         }
+    }
+
+    IEnumerator StandAtRope()
+    {
+        if (testRope == null)
+        {
+            Fail("no rope to climb");
+            yield break;
+        }
+        var hold = NearestRopeSegment(VRRig.Instance.Head.position, out _).position;
+        yield return WarpTo(hold - LessonClimbing.Outward * 0.5f);
+        yield return TurnToward(hold, "at the rope");
+        yield return RopeStill();
+    }
+
+    /// <summary>On the rope with the <paramref name="hold"/> hand and up it, off the ground; the other hand closes on the rock beside
+    /// it, which completes nothing yet; then the first lets the rope go.</summary>
+    IEnumerator RopeToRock(bool hold, Func<bool> done)
+    {
+        var c = Character.localCharacter;
+        yield return GrabRope(hold);
+        if (!stepOk)
+            yield break;
+        yield return PullDown(hold, 0.3f, 0.6f);
+        yield return Wait(0.8f);
+        yield return TakeRockFromLine(!hold, LessonClimbing.Outward);
+        if (!stepOk)
+            yield break;
+        if (done() || !c.data.isRopeClimbing || c.data.isGrounded)
+        {
+            Fail(
+                $"with the rope still held: done {done()}, on the rope {c.data.isRopeClimbing}, grounded {c.data.isGrounded}"
+            );
+            yield break;
+        }
+        yield return GripTo(hold, 0f, 0.1f);
+        yield return Until(
+            () => c.data.isClimbing,
+            1f,
+            "the hand on the rock does not take it as the rope is let go: "
+                + PhysicalInteraction.LastGripNote
+        );
     }
 
     /// <summary>Hand over hand up <see cref="testRope"/> until <paramref name="done"/>.</summary>
@@ -1418,7 +1579,7 @@ internal sealed partial class SelfTestRunner
         int saves = SelfTestProgressGuard.SaveCallsBlocked;
         CampSetOut("at the start", fails);
 
-        yield return PlayLesson(run, (id, done) => DoCampStep(id, done, fails, notes));
+        yield return PlayLesson(run, (id, _, done) => DoCampStep(id, done, fails, notes));
         if (!stepOk)
             yield break;
         if (run.Flow.Completed != 5 || !run.Board.TipsShown)
@@ -1510,8 +1671,7 @@ internal sealed partial class SelfTestRunner
                 yield return Until(() => HeldItem() == null, 2f, "the open hand keeps the torch");
                 break;
             case "cook":
-                // Out of the open suitcase, whose front the body keeps clear of.
-                yield return TakeFor(left, LessonCamp.MarshmallowName, stand, 0.85f);
+                yield return TakeFor(left, LessonCamp.MarshmallowName, stand);
                 if (stepOk)
                     yield return CookAtCamp(left, done, fails);
                 break;
@@ -1636,7 +1796,20 @@ internal sealed partial class SelfTestRunner
         var run = TrainingRun.Current;
         var fire = CampFire();
         var fireBase = ItemGestures.FireBase(fire);
-        yield return StandAtCampFire(fireBase);
+        float from = run.Board.Shown,
+            most = from;
+        // It cooks from the approach on, as soon as it is over the fire.
+        void Watch()
+        {
+            if (!done())
+                most = Mathf.Max(most, run.Board.Shown);
+        }
+        yield return Sampled(StandAtCampFire(fireBase), Watch);
+        yield return ShotAt(
+            "vr-704-station",
+            (CentreOf(run.Board.Plate.transform) + fireBase) / 2f,
+            3.5f
+        );
         var food = HeldItem();
         if (food == null)
         {
@@ -1648,29 +1821,15 @@ internal sealed partial class SelfTestRunner
             fireBase
             + Flat(Character.localCharacter.Center - fireBase) * 0.35f
             + Vector3.up * 0.55f;
-        yield return StoopOver(goal, 0.6f);
-        float from = run.Board.Shown,
-            most = from;
+        yield return Sampled(StoopOver(goal, 0.6f), Watch);
         float cook = GameTiming.InteractSeconds(fire, Character.localCharacter);
-        bool shot = false;
         BeginCarry();
         for (float end = Now + GameTiming.Budget(cook, 3f); Now < end && !done() && food != null; )
         {
             CarryToward(left, food.Center(), goal);
             HoldInReach(left);
-            if (!shot && run.Board.Shown > from + 0.05f)
-            {
-                shot = true;
-                yield return ShotAt(
-                    "vr-704-station",
-                    (CentreOf(run.Board.Plate.transform) + fireBase) / 2f,
-                    3.5f
-                );
-                continue;
-            }
             yield return null;
-            if (!done())
-                most = Mathf.Max(most, run.Board.Shown);
+            Watch();
         }
         if (!done())
         {
@@ -1729,7 +1888,7 @@ internal sealed partial class SelfTestRunner
             3.5f
         );
 
-        yield return PlayLesson(run, DoTeamStep);
+        yield return PlayLesson(run, DoTeamStep, _ => ReachOutPark());
         if (!stepOk)
             yield break;
         if (run.Flow.Completed != 5 || !run.Board.TipsShown)
@@ -1856,7 +2015,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>What a player does for a step of Team, until <paramref name="done"/>.</summary>
-    IEnumerator DoTeamStep(string step, Func<bool> done)
+    IEnumerator DoTeamStep(string step, int time, Func<bool> done)
     {
         bool left = VRInput.LeftHanded,
             off = !left;
@@ -1903,13 +2062,36 @@ internal sealed partial class SelfTestRunner
             case "web":
                 yield return WarpTo(stand);
                 yield return TurnToward(friend.Center, "at the friend");
+                yield return Until(
+                    () =>
+                        friend.refs.afflictions.GetCurrentStatus(
+                            CharacterAfflictions.STATUSTYPE.Web
+                        ) > 0f,
+                    3f,
+                    "no web on the friend"
+                );
+                if (!stepOk)
+                    yield break;
                 LookAtPoint(friend.Center);
-                yield return ReachOutCatches(left, friend, () => ReachOutPose(left, friend.Center));
+                // The palm stays out: PlayLesson sees that this frees nobody a second time.
+                bool hand = time % 2 == 0 ? left : off;
+                yield return ReachOutCatches(hand, friend, () => ReachOutPose(hand, friend.Center));
                 EndGlance();
-                yield return ReachOutPark();
                 break;
             case "carry":
-                yield return MpCarry();
+                // Again from the standing spot when the walk ends on top of the friend, too high to reach them.
+                for (int tries = 0; tries < 3; tries++)
+                {
+                    stepSkip = null;
+                    yield return WarpTo(stand);
+                    yield return TurnToward(friend.Center, "at the friend");
+                    // On the back for longer than two of its times would take, the pause after one included. After the
+                    // last one the friend gets up.
+                    yield return MpCarry(keep: time < 2 ? 5f : 1.2f);
+                    if (stepSkip == null)
+                        break;
+                    Plugin.Log.LogInfo("[selftest] vr.705: " + stepSkip);
+                }
                 if (stepOk)
                     yield return HandsRelease();
                 break;
@@ -1971,7 +2153,7 @@ internal sealed partial class SelfTestRunner
             3.5f
         );
 
-        yield return PlayLesson(run, (id, done) => DoToolsStep(id, done, fails, notes));
+        yield return PlayLesson(run, (id, time, done) => DoToolsStep(id, time, done, fails, notes));
         if (!stepOk)
             yield break;
         if (run.Flow.Completed != 3 || !run.Board.TipsShown)
@@ -2022,14 +2204,21 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>What a player does for a step of Tools, until <paramref name="done"/>.</summary>
-    IEnumerator DoToolsStep(string step, Func<bool> done, List<string> fails, List<string> notes)
+    IEnumerator DoToolsStep(
+        string step,
+        int time,
+        Func<bool> done,
+        List<string> fails,
+        List<string> notes
+    )
     {
         bool left = VRInput.LeftHanded;
         var stand = OnIsland(TrainingIsland.Stand(LessonId.Tools));
         switch (step)
         {
             case "launcher":
-                foreach (bool both in new[] { false, true })
+                // One with a single hand before the first that counts.
+                foreach (bool both in time == 0 ? new[] { false, true } : new[] { true })
                 {
                     yield return TakeFor(left, LessonTools.LauncherName, stand);
                     if (stepOk)
@@ -2048,9 +2237,10 @@ internal sealed partial class SelfTestRunner
                 }
                 yield return WaitFor(done, 1f);
                 yield return HandsRelease();
+                yield return WaitFor(() => LyingHere(LessonTools.LauncherName) != null, 3f);
                 int ropes = AtCliff<RopeAnchorWithRope>().Count;
-                if (ropes != 2)
-                    fails.Add($"{ropes} ropes on the island after two shots");
+                if (ropes != time + 2)
+                    fails.Add($"{ropes} ropes on the island after {time + 2} shots");
                 break;
             case "parasol":
                 yield return TakeFor(left, LessonTools.ParasolName, stand);

@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace PeakXR.UI.Guide;
 
-/// <summary>Climbing the rock and a rope, setting a piton and hanging from it, at the island's cliff.</summary>
+/// <summary>Climbing the rock and a rope, going over from the rope to the rock, setting a piton and hanging from it, at the island's cliff.</summary>
 internal sealed class LessonClimbing : LessonStation
 {
     internal const string SpikeName = "ClimbingSpike";
@@ -14,15 +14,20 @@ internal sealed class LessonClimbing : LessonStation
     /// <summary>The airport wall's own kind of anchor, in the game's Resources.</summary>
     private const string AnchorName = "RopeAnchorWithRope";
 
-    /// <summary>From the cliff's middle to the rope, counter-clockwise: away from the board and the ramp, and off the rock
-    /// climb.</summary>
-    internal const float RopeSide = -2f;
+    /// <summary>From the cliff's middle to the rope, counter-clockwise: away from the board and the ramp, off the rock
+    /// climb, and before the middle of a column (<c>IslandBuild.Cliff</c>), so there is rock for a hand on both sides.</summary>
+    internal const float RopeSide = -1.7f;
+
+    /// <summary>From the rope to the rock a hand takes beside it: past the rope's own reach, inside the arm's.</summary>
+    private const float BesideRopeSide = 0.35f;
 
     /// <summary>The rope's anchor under the cliff's top edge.</summary>
     private const float AnchorDown = 0.3f;
 
-    /// <summary>What stays free between the rope's end and the ground.</summary>
-    private const float RopeClear = 0.5f;
+    /// <summary>What stays free between the rope's end and the ground, at least. The lowest segment bears nothing and keeps
+    /// the slant it was spooled out with, too flat to take (RopeSegment.cs:49-56), so it hangs under a standing player's
+    /// reach.</summary>
+    private const float RopeClear = 0.1f;
 
     /// <summary>From one rope segment's middle to the next (m): <c>Rope.spacing</c> 0.75 plus the joint's 0.5, in the space of
     /// a segment scaled to 0.35. The game itself counts 17 m for 40 of them (BrokenRopeCheck.cs:16).</summary>
@@ -51,6 +56,12 @@ internal sealed class LessonClimbing : LessonStation
     private ClimbHandle piton;
     private string step;
     private bool climbing;
+
+    /// <summary>The player hung on the rope since the step began, and has not stood on the ground since.</summary>
+    private bool fromRope;
+
+    /// <summary>Seen without a hold on the piton since the step began.</summary>
+    private bool free;
     private float climbFrom;
     private float risen;
     private int spikes;
@@ -65,7 +76,7 @@ internal sealed class LessonClimbing : LessonStation
     protected override void Enter(string step)
     {
         this.step = step;
-        climbing = false;
+        climbing = fromRope = free = false;
         risen = 0f;
         hung = 0f;
         switch (step)
@@ -166,11 +177,18 @@ internal sealed class LessonClimbing : LessonStation
                 bool on = data.isRopeClimbing && data.heldRope != null;
                 Climb(on, on ? data.heldRope.climbingAPI.GetPosition(data.ropePercent).y : 0f);
                 return risen >= RopeRise;
+            case "rope-to-rock":
+                if (data.isRopeClimbing)
+                    fromRope |= !data.isGrounded;
+                else if (data.isGrounded)
+                    fromRope = false;
+                return fromRope && data.isClimbing;
             case "piton":
                 Keep(spike, spikeSpot, dt);
                 return PitonSet(data.climbingSpikeCount);
             case "hang":
-                hung = data.currentClimbHandle != null ? hung + dt : 0f;
+                free |= data.currentClimbHandle == null;
+                hung = free && data.currentClimbHandle != null ? hung + dt : 0f;
                 return hung >= HangSeconds;
             default:
                 throw new ArgumentOutOfRangeException(nameof(step), step, null);
@@ -222,6 +240,12 @@ internal sealed class LessonClimbing : LessonStation
                     return OnRock();
                 case "rope" when !climbing && RopeHold() is { } hold:
                     return new LessonTarget(hold.position, 0.1f, Hint);
+                case "rope-to-rock" when !Body.data.isRopeClimbing && !Body.data.isClimbing:
+                    return RopeHold() is { } rope
+                        ? new LessonTarget(rope.position, 0.1f, Hint)
+                        : null;
+                case "rope-to-rock" when Body.data.isRopeClimbing:
+                    return BesideRope();
                 case "piton":
                     return Holding(spike) ? OnRock() : At(Nearest(spike), 0.3f);
                 case "hang" when hung <= 0f && piton != null:
@@ -232,10 +256,20 @@ internal sealed class LessonClimbing : LessonStation
         }
     }
 
+    /// <summary>The rock at eye height beside the rope, on the side of the cliff's middle.</summary>
+    private LessonTarget? BesideRope()
+    {
+        var middle = Vector3.Cross(Vector3.up, Outward) * BesideRopeSide;
+        return Face(Rig.Head.position + middle, out var hit)
+            ? new LessonTarget(hit.point, 0.15f, Hint)
+            : null;
+    }
+
     private LessonTarget? OnRock() =>
         rock.collider != null ? new LessonTarget(rock.point, 0.15f, Hint) : null;
 
-    /// <summary>The rope's segment nearest to the eyes, the one to reach for; null without a rope.</summary>
+    /// <summary>The rope's segment nearest to the eyes, the one to reach for, of those the game lets a hand take: none that
+    /// swings too flat (RopeSegment.cs:49-56). Null without one.</summary>
     private Transform RopeHold()
     {
         if (anchor == null || anchor.rope == null)
@@ -246,7 +280,12 @@ internal sealed class LessonClimbing : LessonStation
         foreach (var segment in anchor.rope.GetRopeSegments())
         {
             float d = segment != null ? (segment.position - eye).sqrMagnitude : float.MaxValue;
-            if (d >= least)
+            if (
+                d >= least
+                || (
+                    segment.TryGetComponent<RopeSegment>(out var part) && !part.IsInteractible(Body)
+                )
+            )
                 continue;
             least = d;
             best = segment;

@@ -949,6 +949,10 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>The estimated shoulder the arm line starts from (tracking space).</summary>
     internal Vector3 ReachOutShoulder(bool left) => reachShoulder[left ? 0 : 1];
 
+    /// <summary>The arm is out as for a reach, whether or not anybody needs one (<see cref="PalmReach.MayBeBusy"/>).</summary>
+    internal static bool ArmOut(bool left) =>
+        PalmReach.MayBeBusy(Shoulder(left), VRInput.Hand(left).Position.N(), Palm(left));
+
     /// <summary>This hand's open palm is a reach now.</summary>
     internal bool ReachingOut(bool left) => palms[left ? 0 : 1].On;
 

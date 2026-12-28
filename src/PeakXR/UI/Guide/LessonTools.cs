@@ -61,7 +61,8 @@ internal sealed class LessonTools : LessonStation
         glided = 0f;
         switch (step)
         {
-            case "launcher":
+            // The next launcher comes to the table by itself once one was shot.
+            case "launcher" when launcher == null:
                 SetOut();
                 break;
             case "parasol":

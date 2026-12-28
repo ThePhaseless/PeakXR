@@ -1400,6 +1400,8 @@ internal sealed partial class SelfTestRunner
     IEnumerator BandageHeld(Item prefab, bool forearm, string shotName, bool hintsOffFirst = false)
     {
         var c = Character.localCharacter;
+        // It may be the held item itself, which the use takes away.
+        string what = prefab.name;
         var item = HeldItem();
         bool left = LocalHold.ItemInLeftHand;
         yield return GripTo(left, 1f, 0.1f);
@@ -1501,7 +1503,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         float statusAfter = measured ? afflictions.GetCurrentStatus(status) : 0f;
         var note =
-            $"{prefab.name} on the {(forearm ? "forearm" : "chest")}: cast progress {progress:0.00} of {useTime:0.0} s, used {used}"
+            $"{what} on the {(forearm ? "forearm" : "chest")}: cast progress {progress:0.00} of {useTime:0.0} s, used {used}"
             + F($", begun {startedAfter:0.00} s after the hand stopped");
         if (drift != null)
         {

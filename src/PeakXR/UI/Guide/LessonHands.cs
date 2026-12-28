@@ -63,6 +63,9 @@ internal sealed class LessonHands : LessonStation
             off.y = 0f;
             Put(apple, off.magnitude > FeetRoom ? spot : Ahead(2f, 12f));
         }
+        // Thrown apples lie anywhere: the next one is at the table.
+        else if (step is "throw" or "belt" && Held == null && !OnTable(apple))
+            Put(apple, appleSpot);
         else if (step == "backpack")
         {
             filledBefore = Filled();
@@ -160,6 +163,8 @@ internal sealed class LessonHands : LessonStation
                 case "from-sand" when held == null:
                     var lying = Nearest(apple, onSand: true);
                     return At(lying != null ? lying : Nearest(apple), 0.2f);
+                case "throw" or "belt" when held == null:
+                    return At(Nearest(apple), 0.2f);
                 case "belt"
                     when held != null && seen && BodyInventory.Instance.SlotWorld(slot, out var at):
                     return new LessonTarget(at, 0.1f, Hint);
@@ -169,6 +174,15 @@ internal sealed class LessonHands : LessonStation
                     return null;
             }
         }
+    }
+
+    /// <summary>One of the <paramref name="kind"/> lies at the station, and not on the sand.</summary>
+    private bool OnTable(Item kind)
+    {
+        foreach (var item in Item.ALL_ITEMS)
+            if (Loose(item) && item.itemID == kind.itemID && !OnSand(item))
+                return true;
+        return false;
     }
 
     private int CountLoose(ushort id)

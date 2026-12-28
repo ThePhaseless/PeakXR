@@ -51,11 +51,16 @@ internal sealed class LessonBoard
     private readonly float reserved;
     private readonly string[] sentences;
     private readonly List<(StepRing Ring, LookIcon Tick, TextMeshProUGUI Name)> rows = new();
+
+    /// <summary>Beside each step's name how often it was done; null for one that is done once.</summary>
+    private readonly TextMeshProUGUI[] counts;
+    private readonly float countWidth;
     private readonly List<TextMeshProUGUI> tips = new();
     private readonly TextMeshProUGUI sentence;
     private readonly float firstRow;
     private readonly GameObject skipWord;
     private float shown = -1f;
+    private bool fromBehind;
 
     /// <summary>The chevron; null at the campfire.</summary>
     internal TouchOrb Skip { get; }
@@ -103,6 +108,20 @@ internal sealed class LessonBoard
         Skip = Orb(cross: false, -OrbsApart / 2f, "SKIP", LessonTable.Skip);
         skipWord = Words[0].gameObject;
         Cross = Orb(cross: true, OrbsApart / 2f, "END", LessonTable.EndLesson);
+        counts = new TextMeshProUGUI[lesson.Steps.Count];
+        for (int i = 0; i < counts.Length; i++)
+        {
+            int times = lesson.Steps[i].Times;
+            if (times <= 1)
+                continue;
+            counts[i] = Text("Count", TextSize, LookKit.Soft);
+            counts[i].alignment = TextAlignmentOptions.Right;
+            for (int done = times; done >= 0; done--)
+            {
+                Count(i, done, times);
+                countWidth = Mathf.Max(countWidth, Mathf.Ceil(counts[i].preferredWidth));
+            }
+        }
         Show(0);
         Progress(0f);
     }
@@ -275,13 +294,19 @@ internal sealed class LessonBoard
             var row = rows[i];
             float y = firstRow + i * (Row + Gap) + (i > index ? reserved : 0f);
             SettingRow.Put(row.Ring.rectTransform, inset, y, Row, Row);
-            SettingRow.Put(
-                row.Name.rectTransform,
-                inset + Indent,
-                y,
-                Width - 2f * inset - Indent,
-                Row
-            );
+            float words = Width - 2f * inset - Indent;
+            if (counts?[i] is { } count)
+            {
+                SettingRow.Put(
+                    count.rectTransform,
+                    inset + Indent + words - countWidth,
+                    y,
+                    countWidth,
+                    Row
+                );
+                words -= countWidth + Gap;
+            }
+            SettingRow.Put(row.Name.rectTransform, inset + Indent, y, words, Row);
             // A finished one keeps its tick; a skipped one stays as it was.
             if (!row.Ring.Filled)
                 Paint(row, i == index ? LookKit.Yellow : DullRing, LookKit.Cream, tick: false);
@@ -295,6 +320,19 @@ internal sealed class LessonBoard
             reserved
         );
     }
+
+    /// <summary>Step <paramref name="index"/> was done <paramref name="done"/> times, of <paramref name="times"/>.</summary>
+    internal void Count(int index, int done, int times)
+    {
+        if (counts[index] is { } count)
+            count.text = Counted(done, times);
+    }
+
+    /// <summary>What stands beside step <paramref name="index"/>, for the self-test.</summary>
+    internal string CountShown(int index) => counts[index] != null ? counts[index].text : null;
+
+    private static string Counted(int done, int times) =>
+        LessonTable.Counted(Loc.Text("PEAKXR_TRAINING_COUNT", LessonTable.Count), done, times);
 
     /// <summary>Ticks step <paramref name="index"/> off.</summary>
     internal void Finish(int index) => Paint(rows[index], LookKit.Go, FinishedText, tick: true);
@@ -321,11 +359,26 @@ internal sealed class LessonBoard
             row.Ring.gameObject.SetActive(false);
             row.Name.gameObject.SetActive(false);
         }
+        foreach (var count in counts)
+            if (count != null)
+                count.gameObject.SetActive(false);
         sentence.gameObject.SetActive(false);
         foreach (var tip in tips)
             tip.gameObject.SetActive(true);
         Skip.SetActive(false);
         skipWord.SetActive(false);
+    }
+
+    /// <summary>From behind, only the plates: the texts would read mirrored.</summary>
+    internal void SeenFrom(Vector3 eye)
+    {
+        bool behind = Vector3.Dot(eye - root.position, root.forward) > 0f;
+        if (behind == fromBehind)
+            return;
+        fromBehind = behind;
+        foreach (var graphic in root.GetComponentsInChildren<Graphic>(true))
+            if (graphic is not CutPlate)
+                graphic.canvasRenderer.SetAlpha(behind ? 0f : 1f);
     }
 
     internal void Progress(float value)

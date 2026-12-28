@@ -18,6 +18,8 @@ internal readonly record struct LessonTarget(Vector3 Point, float Radius, string
 /// <item><see cref="Enter"/> notes the starting state of what the step watches, and <see cref="Done"/> compares with that
 /// note, never with the bare state: an item already on the belt proves nothing.</item>
 /// <item><see cref="Enter"/> puts out what the step needs, also when the step before it was skipped.</item>
+/// <item>A step with <see cref="LessonStep.Times"/> is entered anew for each of them, and whatever the player still holds from
+/// the last one proves nothing: it has to be let go first.</item>
 /// <item>No reference to an item is kept across a pickup: the game destroys the object then. Items are followed by kind
 /// (<see cref="Keep"/>).</item>
 /// <item>A status is staged with <see cref="Stage"/>: <c>AddStatus</c> refuses hunger beside a lit fire

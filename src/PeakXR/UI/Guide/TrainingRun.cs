@@ -561,6 +561,8 @@ internal sealed class TrainingRun : MonoBehaviour
 
     private void TickBoards(VRRig rig, float dt)
     {
+        campBoard.SeenFrom(rig.Head.position);
+        Board?.SeenFrom(rig.Head.position);
         if (campBoard.Cross.Tick(rig, dt))
         {
             CueAudio.Play(CueSound.Notice, campBoard.Cross.Position, 1f);
@@ -659,12 +661,16 @@ internal sealed class TrainingRun : MonoBehaviour
         switch (Flow.Phase)
         {
             case LessonPhase.Step:
-                Plugin.Log.LogInfo($"[ui.guide] lesson step {Flow.Step.Id}");
+                Plugin.Log.LogInfo(
+                    $"[ui.guide] lesson step {Flow.Step.Id}, done {Flow.Times} of {Flow.Step.Times}"
+                );
                 station.Begin(Flow.Step);
                 Board.Show(Flow.Index);
                 break;
             case LessonPhase.Confirm:
-                Board.Finish(Flow.Index);
+                Board.Count(Flow.Index, Flow.Times, Flow.Step.Times);
+                if (Flow.Times == Flow.Step.Times)
+                    Board.Finish(Flow.Index);
                 CueAudio.Play(CueSound.WouldWork, InFront(), 1f);
                 UIHaptics.Play(true, HapticVocabulary.Tick);
                 UIHaptics.Play(false, HapticVocabulary.Tick);
