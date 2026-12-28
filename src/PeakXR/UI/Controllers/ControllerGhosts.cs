@@ -771,13 +771,14 @@ internal sealed class ControllerGhosts : MonoBehaviour
             return texture;
         }
 
-        /// <summary>Controller plastic: a soft shine, no metal.</summary>
+        /// <summary>Controller plastic: nearly matt, no metal. At 0.4 the sun washed the black plastic out to tan and drew
+        /// dotted white lines along the thin bevels.</summary>
         private static Material Lit(Color color)
         {
             var m = RoomProps.Lit(color);
             m.name = "PeakXR_ControllerLit";
             m.hideFlags = HideFlags.HideAndDontSave;
-            m.SetFloat("_Smoothness", 0.4f);
+            m.SetFloat("_Smoothness", 0.1f);
             m.SetFloat("_Metallic", 0f);
             return m;
         }
