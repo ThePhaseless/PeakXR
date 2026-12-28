@@ -130,12 +130,7 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(SelfTestStartGamePatch));
         Patch(typeof(SelfTestPassOutDrop));
         // The friend dummy (DummyFriend): inert until the runner spawns one.
-        Patch(typeof(DummyRegisterPatch));
-        Patch(typeof(DummyVoicePatch));
-        Patch(typeof(DummyDataPatch));
-        Patch(typeof(DummyConsumePatch));
-        Patch(typeof(DummyPackViewPatch));
-        Patch(typeof(DummyClimbPatch));
+        DummyFriend.PatchOnce();
         SelfTestProgressGuard.PatchOnce();
         SelfTestProgressGuard.Arm(Id);
         SelfTestRunner.BingBongRef = GameMember.Field<BingBongForceAbilities, Transform>(
@@ -203,8 +198,8 @@ static class SelfTestProgressGuard
     /// <summary>All guards are patched: steps that would grant progress or touch the save may run.</summary>
     internal static bool Active;
 
-    /// <summary>The item room is open (<see cref="ItemRoom"/>); the guards block only then, when armed, or in a
-    /// sandbox run.</summary>
+    /// <summary>The item room (<see cref="ItemRoom"/>) or the training island is open; the guards block only then, when
+    /// armed, or in a sandbox run.</summary>
     internal static bool Room;
 
     // Its own Harmony: on a feature's, the guards would go with that feature's rollback (a failed Install unpatches

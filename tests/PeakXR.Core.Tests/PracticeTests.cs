@@ -154,6 +154,41 @@ public class PracticeTests
     }
 
     [Fact]
+    public void Dwell_Spent_StaysQuietUntilLeftAndEnteredAgain()
+    {
+        var b = new DwellButton(0.5f);
+        b.Spend();
+        for (int i = 0; i < 100; i++)
+            Assert.False(b.Tick(true, 0.1f));
+        Assert.False(b.Tick(false, 0.1f));
+        Assert.False(b.Tick(true, 0.3f));
+        Assert.True(b.Tick(true, 0.3f));
+    }
+
+    [Fact]
+    public void Dwell_SpentInTheMiddleOfAFill_CancelsIt()
+    {
+        var b = new DwellButton(0.5f);
+        b.Tick(true, 0.4f);
+        b.Spend();
+        Assert.False(b.Tick(true, 0.2f));
+        Assert.False(b.Tick(true, 1f));
+    }
+
+    [Fact]
+    public void Dwell_WithNoTimePassing_KeepsTheFillAndTheFiredState()
+    {
+        // A signpost pauses like this while the player walks or is in the air.
+        var b = new DwellButton(0.5f);
+        b.Tick(true, 0.3f);
+        Assert.False(b.Tick(true, 0f));
+        TestUtil.Near(0.6f, b.Progress);
+        Assert.True(b.Tick(true, 0.3f));
+        Assert.False(b.Tick(true, 0f));
+        Assert.False(b.Tick(true, 1f));
+    }
+
+    [Fact]
     public void TurnTracker_AddsTurnsBothWays_AcrossTheWrap()
     {
         var t = new TurnTracker();

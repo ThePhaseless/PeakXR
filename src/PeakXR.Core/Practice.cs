@@ -325,6 +325,13 @@ public sealed class DwellButton
         return true;
     }
 
+    /// <summary>Counts the present visit as used: it fires again only after the hand or player has left.</summary>
+    public void Spend()
+    {
+        held = Seconds;
+        fired = true;
+    }
+
     public void Reset()
     {
         held = 0f;

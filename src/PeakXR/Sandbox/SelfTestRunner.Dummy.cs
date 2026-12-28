@@ -556,45 +556,27 @@ internal sealed partial class SelfTestRunner
     static bool DummyAnswer(string what, Vector3 dir, string item, out string note)
     {
         var d = DummyFriend.Body;
-        var afflictions = d.refs.afflictions;
         switch (what)
         {
             case MpRequest.Web:
-                // tools/MpObserver/Observer.cs:904-911.
-                bool webbed = afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Web, 0.6f);
+                bool webbed = DummyFriend.Web();
                 note = webbed ? "webbed" : "the game refused Web (airport?)";
                 return webbed;
             case MpRequest.PassOut:
-                // Observer.cs:882-903, on the dummy: the game's PassOut command starves and passes out the local
-                // character (Character.cs:1025-1030, CharacterAfflictions.cs:1420-1423). Injury fills a refused Hunger.
                 if (d.data.passedOut || d.data.dead)
                 {
                     note = "already down";
                     return true;
                 }
-                afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Hunger, 1f);
-                bool hunger = afflictions.statusSum >= 1f;
-                if (!hunger)
-                    afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Injury, 1f);
-                d.refs.view.RPC("RPCA_PassOut", RpcTarget.All);
-                float sum = afflictions.statusSum;
+                bool down = DummyFriend.PassOut(out bool hungry);
                 note =
-                    (hunger ? "passed out" : "passed out (Hunger refused, Injury added)")
+                    (hungry ? "passed out" : "passed out (Hunger refused, Injury added)")
                     + ", statuses "
-                    + F(sum);
-                return sum >= 1f;
+                    + F(d.refs.afflictions.statusSum);
+                return down;
             case MpRequest.Wake:
-                // Never the revive RPC: it writes reconnect data under the player's user id (Character.cs:1842-1864).
-                // Cleared statuses let the owner un-pass itself 3 s on (Character.cs:577-583); a dead dummy goes, and
-                // the next step's EnsureDummy spawns a fresh one.
-                afflictions.ClearAllStatus(excludeCurse: false, excludePetrify: false);
-                if (d.data.dead)
-                {
-                    DummyFriend.Despawn();
-                    note = "dead: despawned";
-                }
-                else
-                    note = "awake";
+                // A dead dummy goes, and the next step's EnsureDummy spawns a fresh one.
+                note = DummyFriend.Wake() ? "awake" : "dead: despawned";
                 return true;
             case MpRequest.StartClimb:
                 // Observer.cs:1239-1278: the face between the dummy and the player, then the game's climb-start RPC
