@@ -207,7 +207,9 @@ A renderer that the GPU Resident Drawer holds goes on being drawn with the opaqu
 
 At the default render scale the same scene held the rig's 72 Hz without foveation, so nothing shows there. On Direct3D12 the frame times with foveation on jump between two levels (24 to 26 and 34 to 41 ms at 0.5); why is not known. A run of 1000 s at level 1 on Direct3D12 kept drawing to its end, beside one other game.
 
-**Still open:** GPU times (this rig reports none); native Windows drivers; AMD and Intel (other tile sizes, some GPUs without 4x4); how gaze lag and the disc's size feel on a headset with eye tracking; and three-game runs at level 1 on Unity's patched path that twice stopped producing frames, most likely from 8 GB of video memory shared by three games.
+**Native Windows** (2026-12-28, RTX 4080 SUPER, NVIDIA driver 32.0.16.2147, simulated headset, eyes 1536x1720): `vr.530` and `vr.531` pass on Direct3D12 and Vulkan with the same readings as under Proton. At `Render.RenderScale` 2 Direct3D12 went from 65-66 fps to the test's 72 Hz limit at level 0.5; Vulkan held the limit without foveation. The two-level frame times seen under Proton did not show.
+
+**Still open:** GPU times (these rigs report none); AMD and Intel (other tile sizes, some GPUs without 4x4); how gaze lag and the disc's size feel on a headset with eye tracking; and three-game runs at level 1 on Unity's patched path that twice stopped producing frames, most likely from 8 GB of video memory shared by three games.
 
 **Proton:** Vulkan VR crashes on NVIDIA under Proton, which leaves Direct3D12 for foveation there. Direct3D12 VR under Proton ran in the measurements above, but docs/test-report.md records a setup where it failed to create a device. The graphics advice for NVIDIA under Proton therefore stays with Direct3D11, whatever `Render.Foveation` says.
 
