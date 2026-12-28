@@ -509,7 +509,8 @@ internal static class PhysicalInteraction
         hand.Pocketing = pocketing;
         hand.Confirmed = false;
         pickupHand = hand;
-        pickupItem = askedItem = item;
+        pickupItem = item;
+        Asked(item);
         pickupUntil = now + 3f;
         if (pocketing)
             pocketingUntil = now + 3f;
@@ -543,7 +544,7 @@ internal static class PhysicalInteraction
                 hand.PressTaker = null;
                 hand.StopWaiting();
             }
-            askedItem = null;
+            AskedItems.Clear();
             physicalClimb = false;
             Climb.ClimbHands.Forget();
             climbInput = Vector2.zero;
@@ -733,11 +734,20 @@ internal static class PhysicalInteraction
     private static bool SameInstance(Item a, Item b) =>
         a == b || (a.data != null && b.data != null && a.data.guid == b.data.guid);
 
-    /// <summary>The item the last pickup asked the master for, by a grip or by the game's interact.</summary>
-    private static Item askedItem;
+    /// <summary>The items pickups asked the master for, by a grip or by the game's interact, in that order: it answers in the
+    /// same one, and both hands may ask before the first answer.</summary>
+    private static readonly System.Collections.Generic.List<Item> AskedItems = new();
+
+    private static void Asked(Item item)
+    {
+        AskedItems.RemoveAll(static gone => gone == null);
+        // The game's interact repeats every frame the grip holds it.
+        if (!AskedItems.Contains(item))
+            AskedItems.Add(item);
+    }
 
     /// <summary>
-    /// The master put the asked item into <paramref name="slotID"/>: its ground copy, which the grip still knows it by, takes the
+    /// The master put an asked item into <paramref name="slotID"/>: its ground copy, which the grip still knows it by, takes the
     /// data the slot has, so <see cref="SameInstance"/> knows the held one that comes. The copy's own may differ or be missing: each
     /// game makes it in Item.Start (Item.cs:458-469), and Peak/ItemOptimizationManager.cs:86-99 can switch that script off
     /// before it starts, so the slot got new data (Player.cs:93-97). Only a copy that is hidden and still there, as it is while
@@ -745,17 +755,22 @@ internal static class PhysicalInteraction
     /// </summary>
     private static void TakeSlotData(byte slotID)
     {
-        var asked = askedItem;
-        askedItem = null;
         var slot = Character.localCharacter.player.GetItemSlot(slotID);
-        if (
-            asked != null
-            && !asked.gameObject.activeSelf
-            && slot != null
-            && !slot.IsEmpty()
-            && slot.prefab.itemID == asked.itemID
-        )
+        if (slot == null || slot.IsEmpty())
+            return;
+        for (int i = 0; i < AskedItems.Count; i++)
+        {
+            var asked = AskedItems[i];
+            if (asked == null || asked.gameObject.activeSelf)
+                continue;
+            // What the master adds (Item.cs:615).
+            var kind = asked.isSecretlyOtherItemPrefab;
+            if ((kind != null ? kind : asked).itemID != slot.prefab.itemID)
+                continue;
             asked.data = slot.data;
+            AskedItems.RemoveAt(i);
+            return;
+        }
     }
 
     /// <summary>One Info line whenever the held item leaves the hand, naming the likely cause: this mod's release
@@ -1966,7 +1981,7 @@ internal static class PhysicalInteraction
             )
         )
             return true;
-        askedItem = item;
+        Asked(item);
         // A pack with the back slot full: Item.Interact returns before any RPC (Item.cs:578-581; HasEmptySlot is the
         // back slot for a Backpack, Player.cs:278-281), so no DenyPickupRPC comes and the cue goes here: BackTaken,
         // as the Wear slice says it, not a full belt (#400).
@@ -2218,7 +2233,9 @@ internal static class PhysicalInteraction
             if (pocketing)
                 pocketingUntil = now + 3f;
             pickupHand = hand;
-            pickupItem = askedItem = target as Item;
+            pickupItem = target as Item;
+            if (pickupItem != null)
+                Asked(pickupItem);
             pickupUntil = now + 3f;
         }
     }
@@ -2233,6 +2250,7 @@ internal static class PhysicalInteraction
         hand.Confirmed = true;
         if (pickupHand == hand)
         {
+            AskedItems.Remove(pickupItem);
             pickupHand = null;
             pickupItem = null;
         }
@@ -2315,6 +2333,7 @@ internal static class PhysicalInteraction
     {
         if (item == null)
             return;
+        AskedItems.Remove(item);
         var hand = pickupHand;
         if (hand == null || item != pickupItem || Time.time > pickupUntil)
         {
