@@ -237,6 +237,8 @@ internal sealed partial class SelfTestRunner
         grey.SetTexture("_BaseMap", Texture2D.whiteTexture);
         grey.SetColor("_BaseColor", plastic);
         var prop = RoomProps.Lit(plastic);
+        // In the middle of the tonemapper's curve: at 0.15 and at 0.5 the same shadow is a step of only 25 to 30 of 255.
+        var slate = RoomProps.Lit(new Color(0.28f, 0.28f, 0.28f));
         MeshRenderer shade = null,
             plate = null;
         try
@@ -305,7 +307,7 @@ internal sealed partial class SelfTestRunner
                 "PeakXR_PadPlate",
                 spot + forward * 0.01f,
                 new Vector3(0.5f, 0.5f, 0.02f),
-                prop
+                slate
             );
             plate.transform.localRotation = Quaternion.LookRotation(forward, Vector3.up);
             var round = new List<Vector3>(4);
@@ -313,8 +315,8 @@ internal sealed partial class SelfTestRunner
                 round.Add(
                     origin.TransformPoint(
                         spot
-                            + right * ((k & 1) == 0 ? -0.06f : 0.06f)
-                            + Vector3.up * (k < 2 ? -0.06f : 0.06f)
+                            + right * ((k & 1) == 0 ? -0.1f : 0.1f)
+                            + Vector3.up * (k < 2 ? -0.1f : 0.1f)
                     )
                 );
             yield return Proved(
@@ -346,6 +348,7 @@ internal sealed partial class SelfTestRunner
             if (plate != null)
                 Destroy(plate.gameObject);
             Destroy(prop);
+            Destroy(slate);
         }
     }
 
