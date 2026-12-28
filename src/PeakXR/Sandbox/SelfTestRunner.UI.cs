@@ -1041,7 +1041,15 @@ internal sealed partial class SelfTestRunner
         yield return GiveAndHold(FindItem(SandboxActions.Items, "RescueHook"));
         if (!stepOk)
             yield break;
-        LookAtHand(LocalHold.ItemInLeftHand);
+        left = LocalHold.ItemInLeftHand;
+        // Out of the second grip's range: its plate goes before the held item's (HintOrder), as it should.
+        HeadFrame(out var eyes, out _, out var right);
+        yield return MoveTrack(
+            !left,
+            eyes + right * (left ? 0.45f : -0.45f) + Vector3.down * 0.7f,
+            0.3f
+        );
+        LookAtHand(left);
         LocalHold.TwoHand = false;
         yield return HeldReads("RescueHook", "[Grip] hold it with both hands", fails, notes);
         yield return ShotAt("ui-02c-both-hands", HeldItem().Center());
@@ -1125,6 +1133,9 @@ internal sealed partial class SelfTestRunner
         // Before WithOn's own undo, which puts a setting it turned on back off.
         bodyRestore = (() => hints.Value = true) + bodyRestore;
         hints.Value = false;
+        // The hand is still at the mouth from the first bite, and food that arrives there is not eaten until the hand
+        // has moved (SelfUseDwell.Arrive).
+        yield return HoldNaturally(left);
         yield return GiveAndHold(apple);
         if (!stepOk)
             yield break;

@@ -104,20 +104,25 @@ internal sealed partial class SelfTestRunner
 
         var fireBase = ItemGestures.FireBase(fire);
         yield return ApproachFire(fireBase);
-        // The near side of the column, in arm's reach (vr.25).
-        var goal = fireBase + Flat(c.Center - fireBase) * 0.35f + Vector3.up * 0.55f;
-        yield return StoopOver(goal, 0.6f);
         foreach (var prefab in new[] { apple, hook })
         {
             yield return GiveAndHold(prefab);
             if (!stepOk)
                 yield break;
-            BeginCarry();
+            // The hand itself goes where the item's middle comes into the column. CarryToward gives up on the hook: its
+            // middle is its claw's (Item.mainRenderer, Item.cs:510), 0.9 m ahead of the fist and past MaxCarryLead.
+            yield return Wait(EquipWeldSettle);
+            var middle = HeldItem().Center();
+            var hand =
+                VRRig.Instance.Hand(LocalHold.ItemInLeftHand).position
+                + HeatZone.Nearest(middle.N(), fireBase.N(), 0.3f, 0.85f, 0.85f).U()
+                - middle;
+            yield return StoopOver(hand, 0.6f);
             yield return NoHintWhile(
                 prefab.name + " in the cook column",
                 left =>
                 {
-                    CarryToward(left, HeldItem().Center(), goal);
+                    Toward(left, VRRig.Instance.Origin.InverseTransformPoint(hand));
                     HoldInReach(left);
                 },
                 () => FireGestures.InCookColumn(HeldItem().Center()),

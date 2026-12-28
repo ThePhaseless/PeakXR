@@ -32,6 +32,7 @@ internal sealed class HintPlate
     private readonly HintLine[] lines = new HintLine[HintLine.MaxRows];
     private readonly NVector2[] keySizes = new NVector2[HintLine.MaxRows];
     private readonly NVector2[] textSizes = new NVector2[HintLine.MaxRows];
+    private readonly Vector2[] middles = new Vector2[HintLine.MaxRows];
     private string text;
     private bool withBar;
     private int rows;
@@ -45,7 +46,7 @@ internal sealed class HintPlate
         root.SetParent(parent, false);
         canvas = go.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
-        canvas.sortingOrder = refused ? DrawOrder.Refusal : DrawOrder.HandUi;
+        canvas.sortingOrder = refused ? DrawOrder.Refusal : DrawOrder.Hint;
         canvas.enabled = false;
         group = go.AddComponent<CanvasGroup>();
 
@@ -154,9 +155,13 @@ internal sealed class HintPlate
 
     private void LayOut()
     {
-        title.text = HintLine.Split(text, lines, out int count);
+        // The game writes its prompts in small letters; the first line stands here beside our own titles.
+        title.text = SettingText.Capital(
+            HintLine.Split(text, lines, out int count),
+            LocalizedText.CURRENT_LANGUAGE == LocalizedText.Language.Turkish
+        );
         rows = withBar ? 0 : count;
-        var titleSize = Measure(title, HintLook.MaxWidth);
+        var titleSize = Measure(title, HintLook.MaxWidth, out var titleMiddle);
         for (int i = 0; i < HintLine.MaxRows; i++)
         {
             bool on = i < rows;
@@ -168,12 +173,19 @@ internal sealed class HintPlate
             if (key)
             {
                 keyTexts[i].text = lines[i].Key;
-                keySizes[i] = Measure(keyTexts[i], HintLook.MaxWidth);
+                // Here, not once: a new font (another scene's HUD) comes with its plain material.
+                LookKit.Ink(keyTexts[i], LookKit.Window);
+                keySizes[i] = Measure(keyTexts[i], HintLook.MaxWidth, out var keyMiddle);
+                keyTexts[i].rectTransform.anchoredPosition = -keyMiddle;
             }
             if (how)
             {
                 texts[i].text = lines[i].Text;
-                textSizes[i] = Measure(texts[i], HintLayout.TextWidth(keySizes[i].X));
+                textSizes[i] = Measure(
+                    texts[i],
+                    HintLayout.TextWidth(keySizes[i].X),
+                    out middles[i]
+                );
             }
         }
         if (withBar)
@@ -182,12 +194,12 @@ internal sealed class HintPlate
             layout.WithRows(titleSize, keySizes, textSizes, rows);
 
         plate.rectTransform.sizeDelta = Size / HintLook.CutScale;
-        title.rectTransform.anchoredPosition = U(layout.Title);
+        title.rectTransform.anchoredPosition = U(layout.Title) - titleMiddle;
         for (int i = 0; i < rows; i++)
         {
             keys[i].rectTransform.anchoredPosition = U(layout.Keys[i]);
             keys[i].rectTransform.sizeDelta = U(layout.KeySizes[i]);
-            texts[i].rectTransform.anchoredPosition = U(layout.Texts[i]);
+            texts[i].rectTransform.anchoredPosition = U(layout.Texts[i]) - middles[i];
         }
         bar.gameObject.SetActive(withBar);
         if (withBar)
@@ -199,14 +211,33 @@ internal sealed class HintPlate
         OnTop.Set(root, true);
     }
 
-    /// <summary>Wraps <paramref name="t"/> at <paramref name="width"/> and measures the lines that came out. Its rect
-    /// keeps the full width, so the drawn text wraps as the measured one did.</summary>
-    private static NVector2 Measure(TMP_Text t, float width)
+    /// <summary>Wraps <paramref name="t"/> at <paramref name="width"/> and measures the lines that came out; their
+    /// <paramref name="middle"/> is off the rect's. Its rect keeps the full width, so the drawn text wraps as the
+    /// measured one did.</summary>
+    private static NVector2 Measure(TMP_Text t, float width, out Vector2 middle)
     {
         t.rectTransform.sizeDelta = new Vector2(width, HintLook.TitlePixels);
         t.ForceMeshUpdate(ignoreActiveState: true);
-        var size = t.textBounds.size;
-        return new NVector2(size.x, size.y);
+        var block = Block(t);
+        middle = new Vector2(0f, block.center.y);
+        return new NVector2(block.size.x, block.size.y);
+    }
+
+    /// <summary>What the eye takes as the text (<see cref="HintLayout.TextHeight"/>), in its own space.</summary>
+    private static Bounds Block(TMP_Text t)
+    {
+        var bounds = t.textBounds;
+        var info = t.textInfo;
+        if (info.lineCount == 0)
+            return bounds;
+        var face = t.font.faceInfo;
+        float height = HintLayout.TextHeight(
+            info.lineInfo[0].baseline,
+            info.lineInfo[info.lineCount - 1].baseline,
+            face.capLine * face.scale * t.fontSize / face.pointSize,
+            out float middle
+        );
+        return new Bounds(new Vector3(bounds.center.x, middle), new Vector3(bounds.size.x, height));
     }
 
     // ------------------------------------------------ self-test
@@ -232,6 +263,21 @@ internal sealed class HintPlate
         margins = Margins();
     }
 
+    /// <summary>Every key cap in use has the heavier letters of <see cref="LookKit.Ink"/>.</summary>
+    internal bool KeysInked
+    {
+        get
+        {
+            for (int i = 0; i < rows; i++)
+                if (
+                    keys[i].gameObject.activeSelf
+                    && keyTexts[i].fontSharedMaterial == keyTexts[i].font.material
+                )
+                    return false;
+            return true;
+        }
+    }
+
     internal int Builds => plate.Builds;
     internal int Seed => plate.Seed;
 
@@ -240,7 +286,7 @@ internal sealed class HintPlate
     {
         var low = new Vector2(float.MaxValue, float.MaxValue);
         var high = -low;
-        Add(title.rectTransform, title.textBounds);
+        Add(title.rectTransform, Block(title));
         for (int i = 0; i < rows; i++)
         {
             if (keys[i].gameObject.activeSelf)
@@ -249,7 +295,7 @@ internal sealed class HintPlate
                     new Bounds(Vector3.zero, keys[i].rectTransform.rect.size)
                 );
             if (texts[i].gameObject.activeSelf)
-                Add(texts[i].rectTransform, texts[i].textBounds);
+                Add(texts[i].rectTransform, Block(texts[i]));
         }
         if (withBar)
             Add(bar.rectTransform, new Bounds(Vector3.zero, bar.rectTransform.rect.size));

@@ -1927,7 +1927,9 @@ internal sealed partial class SelfTestRunner
                 continue;
             frames++;
             least = Mathf.Min(least, lift ? view.Alpha : 0f);
-            if (TargetPlate(out _))
+            // The two plates change over in one cross-fade, and the case's starts a frame later (HintPlates.Pose keeps a
+            // slot for the frame after its last call): on the first full frame its last faint step is still there.
+            if (TargetPlate(out var beside) && !(frames == 1 && beside.Alpha < 0.25f))
                 both++;
         }
         if (rise <= 0f && !float.IsNaN(shown))

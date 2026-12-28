@@ -35,6 +35,31 @@ public class SettingTextTests
     public void AnyOtherText_StaysAsItIs(string text) =>
         Assert.Equal(text, SettingText.Sentence(text, false));
 
+    [Theory]
+    [InlineData("eat", "Eat")]
+    [InlineData("can't light campfire", "Can't light campfire")]
+    [InlineData("öffnen", "Öffnen")]
+    [InlineData("їсти", "Їсти")]
+    [InlineData("¿comer?", "¿Comer?")]
+    [InlineData("GREEN CRISPBERRY", "GREEN CRISPBERRY")]
+    [InlineData("Lift", "Lift")]
+    [InlineData("3 uses", "3 uses")]
+    [InlineData("먹기", "먹기")]
+    [InlineData("食べる", "食べる")]
+    [InlineData("...", "...")]
+    [InlineData("", "")]
+    [InlineData(null, null)]
+    public void Capital_RaisesOnlyTheFirstLetter(string text, string expected) =>
+        Assert.Equal(expected, SettingText.Capital(text, false));
+
+    [Fact]
+    public void Capital_KnowsTheTurkishI()
+    {
+        Assert.Equal("İç", SettingText.Capital("iç", true));
+        Assert.Equal("Iç", SettingText.Capital("iç", false));
+        Assert.Equal("Isır", SettingText.Capital("ısır", true));
+    }
+
     [Fact]
     public void KeepCapitals_ChangesNothing() =>
         Assert.Equal("ALLGEMEIN", SettingText.Sentence("ALLGEMEIN", true));

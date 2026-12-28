@@ -179,9 +179,11 @@ public readonly record struct HintLine(string Key, string Text)
 public sealed class HintLayout
 {
     private const float KeyPadX = 14f;
-    private const float KeyPadY = 6f;
+
+    /// <summary>Room for a letter's tail, which hangs out of the measured text (<see cref="TextHeight"/>).</summary>
+    private const float KeyPadY = 14f;
     private const float KeyGap = 12f;
-    private const float RowGap = 12f;
+    private const float RowGap = 20f;
 
     public Vector2 Size { get; private set; }
     public Vector2 Title { get; private set; }
@@ -201,6 +203,21 @@ public sealed class HintLayout
     /// without one), so that the whole row keeps to <see cref="HintLook.MaxWidth"/>.</summary>
     public static float TextWidth(float keyText) =>
         keyText > 0f ? HintLook.MaxWidth - keyText - 2f * KeyPadX - KeyGap : HintLook.MaxWidth;
+
+    /// <summary>The height a text counts with, and the middle of it: from the top of a capital on its first line to the
+    /// baseline of its last. A font's own line box stands half a letter over the capitals, and the room over a title was
+    /// twice the room under the last row.</summary>
+    public static float TextHeight(
+        float firstBaseline,
+        float lastBaseline,
+        float capital,
+        out float middle
+    )
+    {
+        float top = firstBaseline + capital;
+        middle = (top + lastBaseline) / 2f;
+        return top - lastBaseline;
+    }
 
     /// <summary>A title with <paramref name="count"/> how rows under it. All sizes are of the texts alone; a row
     /// without a key cap has a zero in <paramref name="keyTexts"/>.</summary>

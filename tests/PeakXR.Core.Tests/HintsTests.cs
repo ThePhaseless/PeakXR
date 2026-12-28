@@ -141,6 +141,15 @@ public class HintLayoutTests
     }
 
     [Fact]
+    public void TextHeight_RunsFromTheFirstCapitalToTheLastBaseline()
+    {
+        Assert.Equal(28f, HintLayout.TextHeight(-10f, -10f, 28f, out float one));
+        Assert.Equal(4f, one);
+        Assert.Equal(82f, HintLayout.TextHeight(20f, -34f, 28f, out float two));
+        Assert.Equal(7f, two);
+    }
+
+    [Fact]
     public void RowWithoutAKey_AndKeyWithoutAText_StandInTheMiddle()
     {
         var layout = new HintLayout();

@@ -13,6 +13,12 @@ internal struct HintView
 {
     public string Text;
 
+    /// <summary>The first line as drawn, which starts with a capital.</summary>
+    public string Title;
+
+    /// <summary><see cref="HintPlate.KeysInked"/>.</summary>
+    public bool KeysInked;
+
     /// <summary>The spot it was asked for, and where the plate stands.</summary>
     public Vector3 Anchor,
         Centre;
@@ -406,6 +412,8 @@ internal static class HintPlates
             return false;
         var s = Slots[(int)slot];
         view.Text = s.Plate.Text;
+        view.Title = s.Plate.Title.text;
+        view.KeysInked = s.Plate.KeysInked;
         view.Anchor = s.Anchor;
         view.Centre = centre;
         view.Alpha = alpha;
