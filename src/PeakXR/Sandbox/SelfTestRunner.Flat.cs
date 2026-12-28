@@ -110,16 +110,15 @@ internal sealed partial class SelfTestRunner
                 SearchOption.AllDirectories
             )
         )
-        foreach (var runtime in new[] { "OpenXR", "OpenVR" })
         {
-            var src = Path.Combine(deps, runtime, "UnitySubsystemsManifest.json");
+            var src = Path.Combine(deps, "OpenXR", "UnitySubsystemsManifest.json");
             if (!File.Exists(src))
                 continue;
             found++;
             var match = LibraryNameRegex.Match(File.ReadAllText(src));
             if (!match.Success)
             {
-                misses.Add($"no libraryName in the packaged {runtime} manifest");
+                misses.Add("no libraryName in the packaged OpenXR manifest");
                 continue;
             }
             var library = match.Groups["name"].Value.Trim();

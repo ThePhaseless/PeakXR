@@ -1,23 +1,19 @@
 #!/usr/bin/env bash
 # Fetch and build the XR runtime dependencies PeakXR ships next to the plugin.
 #
-#   OpenXR (default): com.unity.xr.openxr + com.unity.xr.management from packages.unity.com
-#                     (Unity Companion License). Natives are copied, managed code is compiled
-#                     from the package's C# source against the game's own Managed/ DLLs.
-#   OpenVR (fallback): Valve unity-xr-plugin release tarball (BSD-3-Clause).
+#   OpenXR: com.unity.xr.openxr + com.unity.xr.management from packages.unity.com
+#           (Unity Companion License). Natives are copied, managed code is compiled
+#           from the package's C# source against the game's own Managed/ DLLs.
 #
 # Outputs (all under deps/, which is gitignored; never commit them):
 #   deps/xr/native/      UnityOpenXR.dll openxr_loader.dll UnitySubsystemsManifest.json
 #   deps/xr/managed/     Unity.XR.Management.dll Unity.XR.OpenXR.dll
-#   deps/openvr/native/  XRSDKOpenVR.dll openvr_api.dll UnitySubsystemsManifest.json
-#   deps/openvr/managed/ Unity.XR.OpenVR.dll
 #   deps/licenses/       upstream license files (shipped in the package)
 #
 # Idempotent: tarballs are cached in deps/cache and re-verified on every run; the
 # generated projects are rebuilt incrementally by MSBuild.
 #
-# Env: PEAK_DIR (game install, read only), XR_OPENXR_VERSION, XR_MANAGEMENT_VERSION,
-#      OPENVR_TAG, SKIP_OPENVR=1.
+# Env: PEAK_DIR (game install, read only), XR_OPENXR_VERSION, XR_MANAGEMENT_VERSION.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,10 +24,6 @@ BUILD="$DEPS/build"
 
 OPENXR_VERSION="${XR_OPENXR_VERSION:-1.16.1}"
 MANAGEMENT_VERSION="${XR_MANAGEMENT_VERSION:-4.5.4}"
-# Valve unity-xr-plugin release. The sha256 is pinned because GitHub release assets carry no
-# registry-style checksum we can fetch independently; update both together.
-OPENVR_TAG="${OPENVR_TAG:-v1.2.4}"
-OPENVR_SHA256_v1_2_4="495b3c17a8e080b58eeca97ec455b6af38671a1d8348c6d927c0139aaa34604f"
 
 log() { printf '\033[1;34m[deps]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31m[deps] error:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -66,7 +58,7 @@ fi
 [[ -n "$UNITY_VERSION" ]] || die "could not detect the game's Unity version"
 log "game Unity version: $UNITY_VERSION"
 
-for asm in Unity.XR.Management Unity.XR.OpenXR Unity.XR.OpenVR; do
+for asm in Unity.XR.Management Unity.XR.OpenXR; do
     [[ -f "$MANAGED/$asm.dll" ]] && log "warning: the game now ships $asm.dll itself; prefer it over ours (check compat)"
 done
 
@@ -309,6 +301,8 @@ game_refs() {
 }
 
 mkdir -p "$CACHE" "$SRC" "$BUILD" "$DEPS/xr/native" "$DEPS/xr/managed" "$DEPS/licenses"
+# Left by checkouts from before OpenVR was removed; package.sh ships every file in licenses/.
+rm -rf "$DEPS/openvr" "$DEPS/licenses/com.valvesoftware.unity.openvr-LICENSE.md"
 # Stop MSBuild from walking up into the repo's Directory.Build.* files.
 printf '<Project />\n' >"$BUILD/Directory.Build.props"
 printf '<Project />\n' >"$BUILD/Directory.Build.targets"
@@ -345,42 +339,11 @@ build_asm Unity.XR.OpenXR "$OPENXR_VERSION" "$OXR_PKG/Runtime" "$DEPS/xr/managed
     "$BUILD/defines.Unity.XR.OpenXR.txt" "${OXR_REFS[@]}" "$DEPS/xr/managed/Unity.XR.Management.dll"
 
 # ---------------------------------------------------------------------------------------------
-# OpenVR fallback (Valve unity-xr-plugin)
-# ---------------------------------------------------------------------------------------------
-if [[ "${SKIP_OPENVR:-0}" != "1" ]]; then
-    mkdir -p "$DEPS/openvr/native" "$DEPS/openvr/managed"
-    ver="${OPENVR_TAG#v}"
-    pin_var="OPENVR_SHA256_${OPENVR_TAG//./_}"
-    want="${!pin_var:-}"
-    [[ -n "$want" ]] || die "no pinned sha256 for OpenVR $OPENVR_TAG; add $pin_var to this script"
-    tgz="$CACHE/com.valvesoftware.unity.openvr-$ver.tgz"
-    fetch "https://github.com/ValveSoftware/unity-xr-plugin/releases/download/$OPENVR_TAG/com.valvesoftware.unity.openvr-$ver.tgz" "$tgz"
-    check_hash sha256 "$want" "$tgz"
-    log "verified unity-xr-plugin $OPENVR_TAG (sha256 $want)"
-    extract "$tgz" "$SRC/com.valvesoftware.unity.openvr-$ver"
-    OVR_PKG="$SRC/com.valvesoftware.unity.openvr-$ver/package"
-    # XRSDKOpenVR.dll imports only KERNEL32 and openvr_api; the debug CRT (ucrtbased.dll) in the
-    # package is not needed and is not shipped.
-    for f in "$OVR_PKG/Runtime/x64/XRSDKOpenVR.dll" "$OVR_PKG/Runtime/x64/openvr_api.dll" "$OVR_PKG/Runtime/UnitySubsystemsManifest.json"; do
-        [[ -f "$f" ]] || die "expected file missing from OpenVR package: ${f#"$OVR_PKG"/}"
-        cp -f "$f" "$DEPS/openvr/native/"
-    done
-    cp -f "$OVR_PKG/LICENSE.md" "$DEPS/licenses/com.valvesoftware.unity.openvr-LICENSE.md"
-    { cat "$BASE_DEFINES"; version_defines "$OVR_PKG/Runtime/Unity.XR.OpenVR.asmdef"; } | sort -u >"$BUILD/defines.Unity.XR.OpenVR.txt"
-    mapfile -t OVR_REFS < <(game_refs Unity.InputSystem.dll)
-    build_asm Unity.XR.OpenVR "$ver" "$OVR_PKG/Runtime" "$DEPS/openvr/managed" false \
-        "$BUILD/defines.Unity.XR.OpenVR.txt" "${OVR_REFS[@]}" "$DEPS/xr/managed/Unity.XR.Management.dll"
-else
-    log "SKIP_OPENVR=1: OpenVR fallback skipped"
-fi
-
-# ---------------------------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------------------------
-printf 'unity=%s\nopenxr=%s\nmanagement=%s\nopenvr=%s\n' "$UNITY_VERSION" "$OPENXR_VERSION" "$MANAGEMENT_VERSION" \
-    "$([[ "${SKIP_OPENVR:-0}" == 1 ]] && echo skipped || echo "$OPENVR_TAG")" >"$DEPS/versions.txt"
+printf 'unity=%s\nopenxr=%s\nmanagement=%s\n' "$UNITY_VERSION" "$OPENXR_VERSION" "$MANAGEMENT_VERSION" >"$DEPS/versions.txt"
 echo
-echo "XR dependencies (Unity $UNITY_VERSION, OpenXR $OPENXR_VERSION, Management $MANAGEMENT_VERSION, OpenVR ${OPENVR_TAG})"
-(cd "$DEPS" && find xr openvr -type f 2>/dev/null | sort | while read -r f; do
+echo "XR dependencies (Unity $UNITY_VERSION, OpenXR $OPENXR_VERSION, Management $MANAGEMENT_VERSION)"
+(cd "$DEPS" && find xr -type f | sort | while read -r f; do
     printf '  %s  %9s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$(stat -c %s "$f")" "deps/$f"
 done)

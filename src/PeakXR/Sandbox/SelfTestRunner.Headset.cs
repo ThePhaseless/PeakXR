@@ -86,8 +86,6 @@ internal sealed partial class SelfTestRunner
             yield break;
 
         int savedState = XRSessionState.OpenXRState;
-        bool savedLost = XRSessionState.OpenVRFocusLost;
-        bool savedIdle = XRSessionState.OpenVRIdle;
         bool live = HeadsetOffLive;
         try
         {
@@ -158,8 +156,6 @@ internal sealed partial class SelfTestRunner
             if (!live)
             {
                 XRSessionState.OpenXRState = savedState;
-                XRSessionState.OpenVRFocusLost = savedLost;
-                XRSessionState.OpenVRIdle = savedIdle;
             }
             ClosePause();
         }
@@ -178,18 +174,8 @@ internal sealed partial class SelfTestRunner
             null => "not reported",
         };
 
-    /// <summary>Simulated mode: the state the backend would write for this XrSessionState (OpenVR has two flags: focus,
-    /// and the headset idle for the states the headset does not show).</summary>
-    static void Play(int state)
-    {
-        if (VRSession.Running == VRRuntime.OpenVR)
-        {
-            XRSessionState.OpenVRFocusLost = state != 5;
-            XRSessionState.OpenVRIdle = !XRFocus.Shown(state);
-        }
-        else
-            XRSessionState.OpenXRState = state;
-    }
+    /// <summary>Simulated mode: the state the backend would write for this XrSessionState.</summary>
+    static void Play(int state) => XRSessionState.OpenXRState = state;
 
     /// <summary>While off: input paused under the focus fade (<c>XR.PauseInputOnFocusLoss</c>), when the runtime took
     /// focus at all, and <paramref name="shot"/> of the view then: the flat window while the headset is hidden, the
@@ -386,7 +372,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The game paces itself (<see cref="RenderDriver.IdlePacing"/>, at most <see cref="XRFocus.IdleHz"/> fps
     /// over 0.5 s) exactly while the headset shows none of its frames (<see cref="XRBootstrapDriver.HeadsetHidden"/>:
-    /// OpenXR state, OpenVR idle), and leaves pacing to the runtime otherwise.</summary>
+    /// the OpenXR state), and leaves pacing to the runtime otherwise.</summary>
     static IEnumerator JudgePacing(List<string> fails, List<string> notes)
     {
         bool hidden = XRBootstrapDriver.HeadsetHidden;
@@ -437,11 +423,9 @@ internal sealed partial class SelfTestRunner
         }
         yield return Wait(0.8f);
         int savedState = XRSessionState.OpenXRState;
-        bool savedLost = XRSessionState.OpenVRFocusLost;
         OnRestore(() =>
         {
             XRSessionState.OpenXRState = savedState;
-            XRSessionState.OpenVRFocusLost = savedLost;
             VRSession.SetActive(true);
         });
         string chosen = PeakXR.Voice.VoiceRuntime.Mic?.Chosen;
@@ -832,8 +816,6 @@ internal sealed partial class SelfTestRunner
             (action, "PROMPT_REBIND", Zorro.ControllerSupport.InputScheme.KeyboardMouse)
         );
         int savedState = XRSessionState.OpenXRState;
-        bool savedLost = XRSessionState.OpenVRFocusLost;
-        bool savedIdle = XRSessionState.OpenVRIdle;
         action.Enable();
         var notes = new List<string>();
         // Reported in finally, so a note regression does not hide the prompt checks below.
@@ -956,8 +938,6 @@ internal sealed partial class SelfTestRunner
                     failNote += "; " + noteProblem;
             }
             XRSessionState.OpenXRState = savedState;
-            XRSessionState.OpenVRFocusLost = savedLost;
-            XRSessionState.OpenVRIdle = savedIdle;
             // A failed step leaves no live rebind for the action's dispose or the next step.
             if (handler != null && handler.currentPage is PauseMenuRebindKeyPage page)
                 page.OnPageExit();
@@ -1173,10 +1153,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.360: while the headset shows none of the game's frames (OpenXR SYNCHRONIZED; OpenVR headset idle, written
-    /// into <see cref="XRSessionState"/> as the backend would), the desktop gets a flat view: the rig's head camera
+    /// vr.360: while the headset shows none of the game's frames (OpenXR SYNCHRONIZED, written into
+    /// <see cref="XRSessionState"/> as the backend would), the desktop gets a flat view: the rig's head camera
     /// renders as a plain camera (<see cref="Rig.DesktopMirror.Flat"/>, eye mask None, URP XR rendering off) and the
-    /// game paces itself at the idle rate on either runtime. Shown again, the same camera is back in stereo with XR
+    /// game paces itself at the idle rate. Shown again, the same camera is back in stereo with XR
     /// rendering on and pacing off. Screenshot <c>vr-360-flat-view</c> is the window while off. While off the converted
     /// canvases' event camera is that head camera, so a mouse click lands under the cursor; back on, it is the laser's
     /// (#132). The laser is judged with the menu the focus loss opens up, hidden while off and showing back on: without
@@ -1199,8 +1179,6 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
         int savedState = XRSessionState.OpenXRState;
-        bool savedLost = XRSessionState.OpenVRFocusLost;
-        bool savedIdle = XRSessionState.OpenVRIdle;
         try
         {
             Play(3);
@@ -1247,8 +1225,6 @@ internal sealed partial class SelfTestRunner
         finally
         {
             XRSessionState.OpenXRState = savedState;
-            XRSessionState.OpenVRFocusLost = savedLost;
-            XRSessionState.OpenVRIdle = savedIdle;
             ClosePause();
         }
         notes.Insert(0, $"{VRSession.Running}, head camera '{cam.name}'");
@@ -1285,8 +1261,6 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         var gui = GUIManager.instance;
         int savedState = XRSessionState.OpenXRState;
-        bool savedLost = XRSessionState.OpenVRFocusLost;
-        bool savedIdle = XRSessionState.OpenVRIdle;
         var savedBackground = InputSystem.settings.backgroundBehavior;
         bool enabledMouse = false;
         int resumed = 0;
@@ -1432,8 +1406,6 @@ internal sealed partial class SelfTestRunner
         finally
         {
             XRSessionState.OpenXRState = savedState;
-            XRSessionState.OpenVRFocusLost = savedLost;
-            XRSessionState.OpenVRIdle = savedIdle;
             if (resume != null)
                 resume.onClick.RemoveListener(onResume);
             if (settings != null)

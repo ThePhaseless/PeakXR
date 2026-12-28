@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using PeakXR.Core;
 using PeakXR.VR;
-using PeakXR.XR;
 using PeakXR.XRInput;
 using UnityEngine;
 
@@ -15,17 +14,16 @@ namespace PeakXR.Sandbox;
 /// (<see cref="VRInput.TestOverride"/>) off for the step, so the runtime's bindings reach a judge (#213). Every run
 /// checks both controllers at rest: connected, tracked, nothing pressed, the usages the sampler needs all present, and
 /// the device names (the interaction profile) logged; under a forced profile (<see cref="ForcedControllerProfile"/>)
-/// on OpenXR the names must show it. With <c>-peakxr-rig-driver</c>, or chosen by its exact id, it also drives a
+/// the names must show it. With <c>-peakxr-rig-driver</c>, or chosen by its exact id, it also drives a
 /// driver outside (SteamVR-MCP or an agent loop): a <c>0/16 rest</c> release first, then for each input in turn the
 /// prose <c>drive k/N &lt;what&gt;</c> and a <c>rig-drive &lt;n&gt; [...]</c> line of <c>run_sequence</c> steps; it
 /// waits for the sampler to read it steady, and judges its value, that everything else stays at rest, and the
 /// controller pose moves as told. The trigger, grip and stick drives also judge what the live controller model reads
 /// (<see cref="GhostInput"/> on <see cref="XRInputSampler.Inputs"/>, #466), which ui.02b replaces with its own input.
-/// Steam Frame controllers on OpenXR then get each of their buttons pressed in turn (<see cref="DriveFrameButtons"/>, #467).
-/// On OpenVR every run also fails a hand whose render model has no grip component, so it keeps the raw controller
-/// pose (#227), and notes each grip offset. The start pose read gives both hands in the head frame, to compare the
-/// grip across runtimes, and the menu drive goes to the hand the right controller's <see cref="ControllerLayout"/>
-/// reads the menu from (the right pad on an Index, the left menu button on Touch). The Index pad squeeze is then
+/// Steam Frame controllers then get each of their buttons pressed in turn (<see cref="DriveFrameButtons"/>, #467).
+/// The start pose read gives both hands in the head frame, to compare the grip across runs (#227), and
+/// the menu drive goes to the hand the right controller's <see cref="ControllerLayout"/> reads the menu
+/// from (the right pad on an Index, the left menu button on Touch). The Index pad squeeze is then
 /// driven again with the right grip closed and must not read Menu (#86); it counts only once the menu drive's press is
 /// released (the <c>armed</c> line tells the driver), and skips on a controller without a force-read pad. A refused
 /// squeeze gets no cue, by decision.
@@ -61,11 +59,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The driver holds Steam Frame controllers, which have other buttons than the Index (#370).</summary>
     static bool FrameControllers =>
-        ControllerProfiles.IsSteamFrame(
-            VRSession.Running == VRRuntime.OpenVR
-                ? OpenVRGrip.ModelName(false)
-                : XRInputSampler.ControllerName(false)
-        );
+        ControllerProfiles.IsSteamFrame(XRInputSampler.ControllerName(false));
 
     /// <summary>A drive's steps after releasing everything an earlier drive held.</summary>
     static string[] Released(params string[] drive) =>
@@ -249,35 +243,22 @@ internal sealed partial class SelfTestRunner
                 foreach (var usage in SampledUsages)
                     if (Array.IndexOf(have, usage) < 0)
                         missing.Add(usage);
-                // OpenXR has an aim pose; OpenVR has none, and the sampler turns the grip by GripFrame.AimFromGrip.
-                if (VRSession.Running == VRRuntime.OpenXR)
-                    foreach (var usage in new[] { "PointerPosition", "PointerRotation" })
-                        if (Array.IndexOf(have, usage) < 0)
-                            missing.Add(usage);
+                // The aim pose; without it the sampler turns the grip by GripFrame.AimFromGrip.
+                foreach (var usage in new[] { "PointerPosition", "PointerRotation" })
+                    if (Array.IndexOf(have, usage) < 0)
+                        missing.Add(usage);
                 // A forced non-Index-family profile (vive, simple) lacks a/b or a stick by design: noted, not failed.
                 if (forced != null && !forced.IndexFamily)
                     notes.Add($"{Side(left)} usages: {string.Join(",", have)}");
                 else if (missing.Count > 0)
                     fails.Add($"{Side(left)} lacks {string.Join(", ", missing)}");
-                // OpenXR shows the profile SteamVR bound; OpenVR keeps the Knuckles device whatever is forced.
-                if (forced != null && VRSession.Running == VRRuntime.OpenXR)
+                // The device name shows the profile SteamVR bound.
+                if (forced != null)
                 {
                     var device = XRInputSampler.ControllerName(left);
                     if (device != forced.DeviceName)
                         fails.Add(
                             $"{Side(left)} reads '{device}', not {forced.DeviceName}: SteamVR did not remap the controller to the forced profile"
-                        );
-                }
-                if (VRSession.Running == VRRuntime.OpenVR)
-                {
-                    // Unity axes: grip reads about (0, -0.015, -0.130), handgrip (-0.004, 0.004, -0.076).
-                    if (OpenVRGrip.TryGet(left, out var gp, out var gr))
-                        notes.Add(
-                            $"{Side(left)} OpenVR grip offset {gp.ToString("F3", CultureInfo.InvariantCulture)} {gr.eulerAngles.ToString("F1", CultureInfo.InvariantCulture)}"
-                        );
-                    else
-                        fails.Add(
-                            $"{Side(left)} keeps the raw controller pose: no grip found (no device in its role, no render model name, or no openxr_grip, grip or handgrip component on the model) (#227)"
                         );
                 }
             }
@@ -312,8 +293,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             yield return DriveSampling(fails, notes, forced);
-            // OpenVR does not tell a Steam Frame's face buttons apart and has no bumper.
-            if (FrameControllers && VRSession.Running == VRRuntime.OpenXR)
+            if (FrameControllers)
                 yield return DriveFrameButtons(fails, notes);
         }
         finally
@@ -671,8 +651,8 @@ internal sealed partial class SelfTestRunner
 
     static string Side(bool left) => left ? "left" : "right";
 
-    /// <summary>A hand's pose in the head frame, which is the same point on both runtimes, so OpenXR and OpenVR
-    /// grips compare without their tracking origins (#227).</summary>
+    /// <summary>A hand's pose in the head frame, so grips compare across runs and runtimes without their tracking
+    /// origins (#227).</summary>
     static string InHead(in HandState h)
     {
         var inv = Quaternion.Inverse(XRInputSampler.SampledHeadRotation);

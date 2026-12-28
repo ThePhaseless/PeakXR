@@ -25,9 +25,8 @@ public readonly struct ControllerProfile
 }
 
 /// <summary>
-/// Which shipped model a controller gets from its device name (OpenXR interaction profile names, or OpenVR names
-/// on the fallback path). Unknown names get the generic trigger/squeeze/thumbstick model, so every controller
-/// shows something.
+/// Which shipped model a controller gets from its device name (OpenXR interaction profile names).
+/// Unknown names get the generic trigger/squeeze/thumbstick model, so every controller shows something.
 /// </summary>
 public static class ControllerProfiles
 {
@@ -83,7 +82,7 @@ public static class ControllerProfiles
             return TouchPlus;
         if (Has(deviceName, "Pro Touch") || Has(deviceName, "Touch Pro"))
             return TouchPro;
-        if (Has(deviceName, "Index") || Has(deviceName, "Knuckles"))
+        if (Has(deviceName, "Index"))
             return Index;
         if (Has(deviceName, "Oculus") || Has(deviceName, "Quest") || Has(deviceName, "Touch"))
             return TouchV3;
@@ -92,8 +91,8 @@ public static class ControllerProfiles
         if (Has(deviceName, "Reverb"))
             return Reverb;
         // Steam Frame on OpenXR ("Steam Frame Controller OpenXR") lands here: no webxr-input-profiles model yet
-        // (immersive-web/webxr-input-profiles#283). On OpenVR SteamVR names it a Quest 2 controller, so it gets Touch v3.
-        // Either stands in until SteamVR's own model is loaded (ControllerGhostModel.FromSteamVR), or when it cannot be.
+        // (immersive-web/webxr-input-profiles#283). The generic one stands in until SteamVR's own model is loaded
+        // (ControllerGhostModel.FromSteamVR), or when it cannot be.
         return Generic;
     }
 

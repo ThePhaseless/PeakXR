@@ -5,8 +5,8 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>
-/// Finds XR input usages by name. Runtimes and controller profiles (Index, Touch, Vive wand, WMR, OpenVR
-/// plugin) expose different subsets and spellings, so each value is looked up in the device's own usage
+/// Finds XR input usages by name. Runtimes and controller profiles (Index, Touch, Vive wand, WMR)
+/// expose different subsets and spellings, so each value is looked up in the device's own usage
 /// list once per connect, and missing ones are simply skipped.
 /// </summary>
 public static class XRUsageNames

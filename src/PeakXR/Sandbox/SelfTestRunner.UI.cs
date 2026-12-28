@@ -2008,7 +2008,7 @@ internal sealed partial class SelfTestRunner
             if (bad.Length > 0)
                 fails.Add($"{pad.Tag} {Side(left)}, Secondary hinted: {bad}");
         }
-        // OpenVR does not say which of the three it is.
+        // Saved custom bindings without the new actions do not say which of the three it is.
         yield return LiveState(
             pad,
             "only Secondary pressed",

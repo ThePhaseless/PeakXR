@@ -21,7 +21,7 @@ PEAK_DIR = "{{ get_env(name='PEAK_DIR', default=env.HOME ~ '/.local/share/Steam/
 # ---------------------------------------------------------------------------------------------
 
 [tasks.deps]
-description = "Fetch, verify and build the XR runtime deps (OpenXR + OpenVR fallback) into deps/"
+description = "Fetch, verify and build the XR runtime deps (OpenXR only) into deps/"
 run = "bash tools/fetch-xr-deps.sh"
 
 [tasks.models]

@@ -61,7 +61,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
     /// <summary>This launch's crash guard is written and not yet cleared (<see cref="XRStartSentinel"/>).</summary>
     bool guarded;
 
-    /// <summary>The first runtime result code the Unity log showed during the current runtime's init
+    /// <summary>The first runtime result code the Unity log showed during the runtime's init
     /// (<see cref="XRStartFailure.ErrorCode"/>); written from any thread.</summary>
     string initError;
 
@@ -71,115 +71,91 @@ sealed class XRBootstrapDriver : MonoBehaviour
         LogDescriptors();
         WarnGraphicsApi();
 
-        var order = new List<VRRuntime> { VRSession.Requested };
-        if (VRSession.Requested == VRRuntime.OpenXR && BootstrapFeature.FallbackToOpenVR.Value)
+        var runtime = VRSession.Requested;
+        Plugin.Log.LogInfo($"{Tag} Trying {runtime}");
+        var candidate = Prepare(runtime);
+        if (candidate == null)
         {
-            if (HasDescriptor("OpenVR Display"))
-                order.Add(VRRuntime.OpenVR);
-            else
-                Plugin.Log.LogInfo(
-                    $"{Tag} OpenVR fallback not registered by the preloader; no fallback after OpenXR"
-                );
-        }
-
-        var failures = new List<KeyValuePair<string, string>>();
-        foreach (var runtime in order)
-        {
-            // Flags a failed runtime set (an exit request) must not carry into the next one.
-            XRSessionState.Reset();
-            Plugin.Log.LogInfo($"{Tag} Trying {runtime}");
-            var candidate = Prepare(runtime);
-            if (candidate == null)
-            {
-                failures.Add(new(runtime.ToString(), "files missing"));
-                continue;
-            }
-
-            // One crash guard per launch, from the first native init until a runtime runs (or all failed cleanly), so
-            // OpenXR failing cleanly and OpenVR then crashing still counts as one crashed start.
-            if (!guarded)
-            {
-                guarded = true;
-                XRStartSentinel.Starting();
-            }
-            // The runtimes report why they failed only as Unity log lines (#152).
-            initError = null;
-            Application.logMessageReceivedThreaded += CaptureInitError;
-            bool up;
-            try
-            {
-                up = TryInitialize(candidate) && TryStartSubsystems(candidate);
-            }
-            finally
-            {
-                Application.logMessageReceivedThreaded -= CaptureInitError;
-            }
-            if (!up)
-            {
-                failures.Add(new(runtime.ToString(), Volatile.Read(ref initError)));
-                SafeShutdown(candidate);
-                continue;
-            }
-
-            var deadline = Time.realtimeSinceStartup + BootstrapFeature.StartTimeout.Value;
-            while (FindRunningDisplay() == null && Time.realtimeSinceStartup < deadline)
-                yield return null;
-
-            if (FindRunningDisplay() == null)
-            {
-                Plugin.Log.LogError(
-                    $"{Tag} {runtime}: no running XR display after {BootstrapFeature.StartTimeout.Value:0} s "
-                        + "(is the headset on and the runtime (SteamVR) started?)"
-                );
-                failures.Add(
-                    new(
-                        runtime.ToString(),
-                        $"no display after {BootstrapFeature.StartTimeout.Value:0} s"
-                    )
-                );
-                SafeShutdown(candidate);
-                continue;
-            }
-
-            if (!Activate(candidate))
-            {
-                failures.Add(new(runtime.ToString(), "session setup failed"));
-                continue;
-            }
-            float since = Time.realtimeSinceStartup;
-            int frames = 0;
-            XRStartGuard.Close close;
-            string signal;
-            while (
-                (
-                    close = XRStartGuard.CloseAt(
-                        candidate.FramesShown(out signal),
-                        frames,
-                        Time.realtimeSinceStartup - since
-                    )
-                ) == XRStartGuard.Close.Open
-            )
-            {
-                yield return null;
-                frames++;
-            }
-            float waited = Time.realtimeSinceStartup - since;
-            if (close == XRStartGuard.Close.Shown)
-                Plugin.Log.LogInfo(
-                    $"{Tag} Crash guard closed: {signal} after {frames} frames ({waited:0.0} s)"
-                );
-            else
-                Plugin.Log.LogWarning(
-                    $"{Tag} Crash guard closed after {frames} rendered frames ({waited:0.0} s) without the runtime "
-                        + $"reporting a frame shown ({signal}); the process survived the start"
-                );
-            EndGuard();
+            Fail("files missing");
             yield break;
         }
 
+        guarded = true;
+        XRStartSentinel.Starting();
+        // The runtime reports why it failed only as Unity log lines (#152).
+        Application.logMessageReceivedThreaded += CaptureInitError;
+        bool up;
+        try
+        {
+            up = TryInitialize(candidate) && TryStartSubsystems(candidate);
+        }
+        finally
+        {
+            Application.logMessageReceivedThreaded -= CaptureInitError;
+        }
+        if (!up)
+        {
+            SafeShutdown(candidate);
+            Fail(Volatile.Read(ref initError));
+            yield break;
+        }
+
+        var deadline = Time.realtimeSinceStartup + BootstrapFeature.StartTimeout.Value;
+        while (FindRunningDisplay() == null && Time.realtimeSinceStartup < deadline)
+            yield return null;
+
+        if (FindRunningDisplay() == null)
+        {
+            Plugin.Log.LogError(
+                $"{Tag} {runtime}: no running XR display after {BootstrapFeature.StartTimeout.Value:0} s "
+                    + "(is the headset on and the runtime (SteamVR) started?)"
+            );
+            SafeShutdown(candidate);
+            Fail($"no display after {BootstrapFeature.StartTimeout.Value:0} s");
+            yield break;
+        }
+
+        if (!Activate(candidate))
+        {
+            Fail("session setup failed");
+            yield break;
+        }
+        float since = Time.realtimeSinceStartup;
+        int frames = 0;
+        XRStartGuard.Close close;
+        string signal;
+        while (
+            (
+                close = XRStartGuard.CloseAt(
+                    candidate.FramesShown(out signal),
+                    frames,
+                    Time.realtimeSinceStartup - since
+                )
+            ) == XRStartGuard.Close.Open
+        )
+        {
+            yield return null;
+            frames++;
+        }
+        float waited = Time.realtimeSinceStartup - since;
+        if (close == XRStartGuard.Close.Shown)
+            Plugin.Log.LogInfo(
+                $"{Tag} Crash guard closed: {signal} after {frames} frames ({waited:0.0} s)"
+            );
+        else
+            Plugin.Log.LogWarning(
+                $"{Tag} Crash guard closed after {frames} rendered frames ({waited:0.0} s) without the runtime "
+                    + $"reporting a frame shown ({signal}); the process survived the start"
+            );
+        EndGuard();
+    }
+
+    /// <summary>The runtime did not start: the game runs flat, and a player who asked for VR is told why.</summary>
+    void Fail(string reason)
+    {
         EndGuard();
         VRSession.Running = VRRuntime.Disabled;
-        var notice = XRStartFailure.Notice(failures);
+        var notice = XRStartFailure.Notice(reason);
         // Only a player who asked for VR gets the modal; a detected headset that then fails stays quiet (#260).
         if (VRSession.Start != XRStartReason.Forced)
         {
@@ -187,7 +163,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
                 $"{Tag} the headset was seen at launch but no XR runtime started; VR stays off. Restart the game "
                     + $"once the headset is on. Why: {notice}"
             );
-            yield break;
+            return;
         }
         Plugin.Log.LogError(
             $"{Tag} No XR runtime started; VR stays off and the game runs flat. Title notice: {notice}"
@@ -203,7 +179,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
     }
 
     /// <summary>The start came back (a running session's frames reported shown or rendered past the timeout, or
-    /// every runtime failed cleanly, or the game quit normally): this launch did not crash.</summary>
+    /// the runtime failed cleanly, or the game quit normally): this launch did not crash.</summary>
     void EndGuard()
     {
         if (!guarded)
@@ -294,7 +270,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
         }
         catch (Exception e)
         {
-            // With the stack: the message alone could not name the line of the exit NRE seen once on OpenVR (#284).
+            // With the stack: the message alone could not name the line of the exit NRE seen once (#284).
             Plugin.Log.LogWarning(
                 UserPath.Redact($"{Tag} {candidate.Runtime} shutdown threw: {e.GetBaseException()}")
             );
@@ -457,7 +433,6 @@ sealed class XRBootstrapDriver : MonoBehaviour
             // A restarted session reads the sensor afresh: only a worn reading of its own can pause it.
             UserPresent = null;
             TakenOff = false;
-            XRSessionState.OpenVRIdle = false;
             VRSession.SetActive(false);
         }
         else if (!running)
@@ -519,36 +494,23 @@ sealed class XRBootstrapDriver : MonoBehaviour
         );
     }
 
-    /// <summary>The headset shows none of the game's frames (<see cref="XRFocus.Hidden"/>): the game paces itself and
-    /// the desktop gets a flat view. Under OpenVR the wear sensor counts too, as the runtime's idle report may lag.</summary>
+    /// <summary>The headset shows none of the game's frames (<see cref="XRFocus.Shown"/> false): the game paces itself
+    /// and the desktop gets a flat view.</summary>
     internal static bool HeadsetHidden =>
-        XRFocus.Hidden(
-            VRSession.Running == VRRuntime.OpenXR,
-            XRSessionState.OpenXRState,
-            VRSession.Running == VRRuntime.OpenVR && (XRSessionState.OpenVRIdle || TakenOff)
-        );
+        VRSession.Running == VRRuntime.OpenXR && !XRFocus.Shown(XRSessionState.OpenXRState);
 
-    static bool ComputeFocus()
-    {
-        if (VRSession.Running == VRRuntime.OpenVR)
-            return !XRSessionState.OpenVRFocusLost && !XRSessionState.OpenVRIdle;
-        if (VRSession.Running != VRRuntime.OpenXR)
-            return true;
-        // VISIBLE (4) means the dashboard or another app has input.
-        return XRFocus.Focused(XRSessionState.OpenXRState);
-    }
+    // VISIBLE (4) means the dashboard or another app has input.
+    static bool ComputeFocus() =>
+        VRSession.Running != VRRuntime.OpenXR || XRFocus.Focused(XRSessionState.OpenXRState);
 
-    /// <summary>Why focus is what it is, for the log and the self-test: the OpenXR session state, or OpenVR's flag.</summary>
+    /// <summary>Why focus is what it is, for the log and the self-test: the wear sensor and the OpenXR session
+    /// state.</summary>
     internal static string FocusSource =>
         (TakenOff ? "wear sensor off, " : "")
         + (
             VRSession.Running == VRRuntime.OpenXR
                 ? "OpenXR " + XRFocus.Name(XRSessionState.OpenXRState)
-            : VRSession.Running == VRRuntime.OpenVR
-                ? "OpenVR"
-                    + (XRSessionState.OpenVRFocusLost ? ": dashboard or another app" : "")
-                    + (XRSessionState.OpenVRIdle ? ": headset idle" : "")
-            : "no runtime"
+                : "no runtime"
         );
 
     void SetFocus(bool focus)
@@ -570,7 +532,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
 
     /// <summary>Shuts the loader down at quit, as XR Management does for the manager it owns
     /// (com.unity.xr.management-4.5.4 Runtime/XRGeneralSettings.cs:87-92). By the time <see cref="OnDestroy"/> runs
-    /// at quit, Unity has zeroed the subsystems' native pointers and OpenVR's <c>IntegratedSubsystem.Stop</c> throws a
+    /// at quit, Unity has zeroed the subsystems' native pointers and <c>IntegratedSubsystem.Stop</c> throws a
     /// null reference (#284). The package's own quit hook skips PeakXR's manager, which never went through
     /// <c>InitXRSDK</c>, so this cannot shut it down twice.</summary>
     void Awake() => Application.quitting += OnQuitting;
@@ -619,16 +581,6 @@ sealed class XRBootstrapDriver : MonoBehaviour
     {
         var d = XRRuntimeInfo.Display;
         return d != null && d.TryGetDisplayRefreshRate(out var hz) ? hz : 0f;
-    }
-
-    static bool HasDescriptor(string id)
-    {
-        var list = new List<XRDisplaySubsystemDescriptor>();
-        SubsystemManager.GetSubsystemDescriptors(list);
-        foreach (var d in list)
-            if (d.id == id)
-                return true;
-        return false;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

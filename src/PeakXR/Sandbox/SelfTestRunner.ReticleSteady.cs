@@ -79,8 +79,6 @@ internal sealed partial class SelfTestRunner
         }
         var was = cfg.Reticle.Value;
         int savedState = XRSessionState.OpenXRState;
-        bool savedLost = XRSessionState.OpenVRFocusLost;
-        bool savedIdle = XRSessionState.OpenVRIdle;
         using var tap = new NoControlTap();
         var watch = new ReticleWatch();
         var fails = new List<string>();
@@ -104,8 +102,6 @@ internal sealed partial class SelfTestRunner
             cfg.Reticle.Value = was;
             BepInEx.Logging.Logger.Listeners.Remove(tap);
             XRSessionState.OpenXRState = savedState;
-            XRSessionState.OpenVRFocusLost = savedLost;
-            XRSessionState.OpenVRIdle = savedIdle;
             Script(useLeft).ThumbrestTouch = false;
             Script(useLeft).TriggerTouch = true;
             if (reticleWall != null)

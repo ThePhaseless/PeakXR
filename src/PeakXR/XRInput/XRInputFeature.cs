@@ -6,8 +6,8 @@ namespace PeakXR.XRInput;
 
 /// <summary>
 /// <c>xr.input</c>: samples <c>UnityEngine.XR.InputDevices</c> into <see cref="VRInput"/> once per frame, before
-/// any game script reads input. Provider-agnostic (OpenXR or the OpenVR plugin): every usage is looked up by name
-/// on the connected device, so controllers that lack a value (Vive wand, WMR, Index, Touch) just leave it at its
+/// any game script reads input. Every usage is looked up by name on the
+/// connected device, so controllers that lack a value (Vive wand, WMR, Index, Touch) just leave it at its
 /// default. Its Harmony patches keep the controllers out of the game's rebinding prompt
 /// (<see cref="RebindSkipsControllersPatch"/>) and give them a refusal and a way out of it
 /// (<see cref="RebindPromptPatch"/>).

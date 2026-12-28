@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.VR;
-using PeakXR.XR;
 using PeakXR.XRInput;
 using UnityEngine;
 
@@ -329,11 +328,9 @@ internal sealed partial class SelfTestRunner
         return turn.SteamFrame && turn.Settled;
     }
 
-    /// <summary>The runtime gives this hand a palm pose: a usage on OpenXR, the hand model's component on
-    /// OpenVR.</summary>
+    /// <summary>The runtime gives this hand a palm pose.</summary>
     static bool HasPalmPose(bool left) =>
-        Array.IndexOf(XRInputSampler.ControllerUsages(left), "PalmRotation") >= 0
-        || OpenVRGrip.TryPalm(left, out _);
+        Array.IndexOf(XRInputSampler.ControllerUsages(left), "PalmRotation") >= 0;
 
     /// <summary>Degrees the sampled aim points above the controller's own grip fingers.</summary>
     static float RealAimLift(bool left)

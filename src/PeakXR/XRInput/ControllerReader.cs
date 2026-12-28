@@ -57,15 +57,9 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         handDevice;
     private bool anyFingerUsage;
     private ControllerLayout layout;
-
-    /// <summary>The actions the OpenVR backend's bindings feed on this hand (bit n is <see cref="OpenVRAction"/> n), as
-    /// <see cref="Usages"/> and <see cref="layout"/> last took them; the device's own usages are poses only there.</summary>
-    private uint openVRBound;
-    private string[] deviceUsages = Array.Empty<string>();
-    private Vector3 lastPosition;
     private bool hadPosition;
 
-    /// <summary>The device's own pose at the last read, before the OpenVR grip offset, for <see cref="TryLate"/>.</summary>
+    /// <summary>The device's own pose at the last read, before the turn onto the hand, for <see cref="TryLate"/>.</summary>
     private Vector3 readPosition;
     private Quaternion readRotation;
 
@@ -178,8 +172,6 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             prefer: InputDeviceCharacteristics.HeldInHand,
             exclude: InputDeviceCharacteristics.HandTracking
         );
-        if (!d.isValid && VRSession.Running == VRRuntime.OpenVR)
-            d = PeakXR.XR.OpenVRHands.WithoutRole(left, found);
         if (d != device || !d.isValid)
         {
             // Cleared first and set once resolved: a lookup that threw leaves no device, so the retry resolves again.
@@ -200,8 +192,6 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         var n = XRInputSampler.UsageNames(d, scratch);
         XRInputSampler.LogDevice(left ? "left controller" : "right controller", d, n);
         Usages = n;
-        deviceUsages = n;
-        openVRBound = 0;
 
         trigger = XRInputSampler.Usage<float>.Find(n, "Trigger");
         grip = XRInputSampler.Usage<float>.Find(n, "Grip");
@@ -286,17 +276,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             hadPosition && s.Tracked && dt > 0f
                 ? Vector3.Distance(s.Position, readPosition) / dt
                 : 0f;
-        readPosition = s.Position;
         readRotation = s.Rotation;
-        // OpenVR reports the raw controller pose; every consumer reads the OpenXR grip (GripFrame).
-        if (
-            VRSession.Running == VRRuntime.OpenVR
-            && PeakXR.XR.OpenVRGrip.TryGet(left, out var gp, out var gr)
-        )
-        {
-            s.Position += s.Rotation * gp;
-            s.Rotation *= gr;
-        }
         // The runtime's aim (OpenXR has one); else out of the controller's front, never up the handle.
         bool runtimeAim = false;
         if (
@@ -320,9 +300,9 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         if (velocity.Has && device.TryGetFeatureValue(velocity.Value, out Vector3 v))
             s.Velocity = v;
         else if (hadPosition && dt > 0f)
-            s.Velocity = (s.Position - lastPosition) / dt;
+            s.Velocity = (s.Position - readPosition) / dt;
         hadPosition = s.Tracked;
-        lastPosition = s.Position;
+        readPosition = s.Position;
 
         var raw = new ControllerSample
         {
@@ -360,12 +340,6 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             Bumper = Bool(bumper),
             BumperTouch = Bool(bumperTouch),
         };
-        if (
-            VRSession.Running == VRRuntime.OpenVR
-            && PeakXR.XR.OpenVRInput.Read(left, ref raw, out uint bound)
-            && bound != openVRBound
-        )
-            BindOpenVR(bound);
         Sample = raw;
         var b = ControllerMap.Map(
             layout,
@@ -408,12 +382,6 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             if (test.Palm is { } testPalm)
                 palm = (gripRotation * testPalm).N();
         }
-        else if (VRSession.Running == VRRuntime.OpenVR)
-        {
-            name = PeakXR.XR.OpenVRGrip.ModelName(left);
-            if (PeakXR.XR.OpenVRGrip.TryPalm(left, out var rawPalm))
-                palm = (readRotation * rawPalm).N();
-        }
         else
         {
             name = DeviceName;
@@ -453,22 +421,6 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         var cfg = AvatarConfig.Instance;
         Plugin.Log.LogInfo(
             $"[xr.input] {(left ? "left" : "right")} hand on '{name}': {turned}; {angle}; Avatar.HandPitch/Yaw/Roll {cfg.HandPitch:0.#}/{cfg.HandYaw:0.#}/{cfg.HandRoll:0.#} on top"
-        );
-    }
-
-    /// <summary>SteamVR Input bound other actions on this hand (bindings load after connect, or the player rebound):
-    /// the layout follows. Allocates, only on a change.</summary>
-    private void BindOpenVR(uint bound)
-    {
-        openVRBound = bound;
-        var actions = OpenVRActions.Usages(bound);
-        var all = new string[deviceUsages.Length + actions.Length];
-        deviceUsages.CopyTo(all, 0);
-        actions.CopyTo(all, deviceUsages.Length);
-        Usages = all;
-        layout = ControllerLayout.From(all);
-        Plugin.Log.LogInfo(
-            $"[xr.input] {Role} OpenVR actions bound: {(actions.Length > 0 ? string.Join(", ", actions) : "none")}"
         );
     }
 

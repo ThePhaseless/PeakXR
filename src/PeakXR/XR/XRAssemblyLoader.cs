@@ -7,7 +7,7 @@ using PeakXR.Core;
 namespace PeakXR.XR;
 
 /// <summary>
-/// Loads the managed XR assemblies (Unity.XR.Management, Unity.XR.OpenXR, Unity.XR.OpenVR) from
+/// Loads the managed XR assemblies (Unity.XR.Management, Unity.XR.OpenXR) from
 /// <c>BepInEx/plugins/PeakXR/RuntimeDeps/</c> (layout from tools/package.sh). They are not in Mono's
 /// probing path, so they must be loaded, and an <see cref="AppDomain.AssemblyResolve"/> handler must
 /// answer for them, before the JIT compiles any method that touches their types. APIs:
@@ -18,7 +18,6 @@ static class XRAssemblyLoader
 {
     public const string Management = "Unity.XR.Management";
     public const string OpenXR = "Unity.XR.OpenXR";
-    public const string OpenVR = "Unity.XR.OpenVR";
 
     static readonly Dictionary<string, Assembly> loaded = new(StringComparer.OrdinalIgnoreCase);
     static string depsDir;
@@ -79,14 +78,13 @@ static class XRAssemblyLoader
         }
     }
 
-    /// <summary>Loads all three XR assemblies. Plugin.Awake calls it before feature discovery: Mono caches
+    /// <summary>Loads both XR assemblies. Plugin.Awake calls it before feature discovery: Mono caches
     /// a failed reference for the session, and an assembly already in the domain resolves by name without
     /// the resolve event, so <c>GetTypes</c> never depends on a late resolve (#291).</summary>
     public static void LoadAll()
     {
         TryLoad(Management);
         TryLoad(OpenXR);
-        TryLoad(OpenVR);
     }
 
     /// <summary>Installs the resolve handler. <see cref="TryLoad"/> calls it, so it is in place from

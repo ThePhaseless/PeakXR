@@ -11,17 +11,12 @@
       >$(MSBuildThisFileDirectory)../deps/</PeakXRDepsDir>
     <PeakXRHasOpenXR Condition="Exists('$(PeakXRDepsDir)xr/managed/Unity.XR.OpenXR.dll')"
       >true</PeakXRHasOpenXR>
-    <PeakXRHasOpenVR Condition="Exists('$(PeakXRDepsDir)openvr/managed/Unity.XR.OpenVR.dll')"
-      >true</PeakXRHasOpenVR>
-    <!-- Lets code compile with or without each backend: #if PEAKXR_OPENXR / #if PEAKXR_OPENVR. -->
+    <!-- Lets code compile before the deps are fetched: #if PEAKXR_OPENXR. -->
     <DefineConstants Condition="'$(PeakXRHasOpenXR)' == 'true'"
       >$(DefineConstants);PEAKXR_OPENXR</DefineConstants>
-    <DefineConstants Condition="'$(PeakXRHasOpenVR)' == 'true'"
-      >$(DefineConstants);PEAKXR_OPENVR</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="$(PeakXRDepsDir)xr/managed/*.dll" Private="false" />
-    <Reference Include="$(PeakXRDepsDir)openvr/managed/*.dll" Private="false" />
   </ItemGroup>
 </Project>

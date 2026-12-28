@@ -81,8 +81,8 @@ sealed class OpenXRBackend : ManagedXRBackend
         base.Shutdown();
         foveationFeature = null;
         // OpenXR may have queued a delayed restart (restart or get-system loop) that later deinitializes whatever
-        // XRGeneralSettings.Manager is then, the OpenVR fallback included. Its coroutines die with their object
-        // (OpenXRRestarter.cs:87); the package recreates it on the next OpenXR start.
+        // XRGeneralSettings.Manager is then. Its coroutines die with their object (OpenXRRestarter.cs:87); the
+        // package recreates it on the next OpenXR start.
         var restarter = GameObject.Find("~oxrestarter");
         if (restarter != null)
             UnityEngine.Object.Destroy(restarter);

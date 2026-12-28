@@ -45,12 +45,22 @@ public static class Preload
         {
             var patcherDir =
                 Path.GetDirectoryName(typeof(Preload).Assembly.Location) ?? Paths.PatcherPluginPath;
-            var verdict = Decide(
-                Path.Combine(patcherDir, RuntimeDepsFolder),
-                out var openVRFallback
-            );
+            var verdict = Decide(Path.Combine(patcherDir, RuntimeDepsFolder));
             reason = verdict.Reason;
             mode = ToRuntime(verdict.Runtime);
+            if (
+                mode == RuntimeMode.OpenXR
+                && XRStartDecision.IsLinuxManifest(
+                    Environment.GetEnvironmentVariable("XR_RUNTIME_JSON")
+                )
+            )
+            {
+                // Only the game's own copy: the host's loader inside wineopenxr reads the Unix environment, which keeps it.
+                Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", null);
+                Log.LogInfo(
+                    "XR_RUNTIME_JSON names a Linux runtime the game cannot load; ignored in the game, which uses Proton's"
+                );
+            }
             // Before the collector step: the game it restarts inherits both and probes nothing.
             SetEnvironment(mode, reason);
             var dataDir = FindDataDir();
@@ -61,7 +71,7 @@ public static class Preload
                 Path.Combine(patcherDir, RuntimeDepsFolder),
                 Log
             );
-            mode = installer.Apply(mode, openVRFallback);
+            mode = installer.Apply(mode);
         }
         catch (Exception e)
         {
@@ -105,9 +115,9 @@ public static class Preload
 
     /// <summary>The restarted game reuses its parent's verdict; otherwise an explicit choice wins and probes nothing,
     /// and Auto asks <see cref="XRProbe"/>.</summary>
-    private static XRStartVerdict Decide(string runtimeDepsDir, out bool openVRFallback)
+    private static XRStartVerdict Decide(string runtimeDepsDir)
     {
-        var config = ReadConfig(out openVRFallback);
+        var config = ReadConfig();
         string[] args;
         try
         {
@@ -131,11 +141,23 @@ public static class Preload
             Log.LogInfo($"[detect] inherited {inherited.Reason} {inherited.Runtime}");
             return inherited;
         }
+        if (
+            args.Any(arg =>
+                string.Equals(
+                    arg?.Trim(),
+                    XRStartDecision.RetiredOpenVRArg,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+        )
+            Log.LogWarning(
+                $"{XRStartDecision.RetiredOpenVRArg} is removed: PeakXR starts VR through OpenXR only, so it counts as -peakxr-openxr"
+            );
         var choice = XRStartDecision.Choose(config, args);
         if (choice != config)
             Log.LogInfo($"Launch option override: {choice}");
         return choice == XRStartMode.Auto
-            ? XRProbe.Detect(Path.Combine(runtimeDepsDir, nameof(RuntimeMode.OpenVR)), Log)
+            ? XRProbe.Detect(Path.Combine(runtimeDepsDir, nameof(RuntimeMode.OpenXR)), Log)
             : XRStartDecision.ForChoice(choice);
     }
 
@@ -143,7 +165,6 @@ public static class Preload
         runtime switch
         {
             XRStartMode.OpenXR => RuntimeMode.OpenXR,
-            XRStartMode.OpenVR => RuntimeMode.OpenVR,
             XRStartMode.Disabled => RuntimeMode.Disabled,
             _ => throw new ArgumentOutOfRangeException(nameof(runtime), runtime, "not a runtime"),
         };
@@ -153,14 +174,19 @@ public static class Preload
     /// Bind while <c>SaveOnConfigSet</c> is on), so the file is written only when it is missing or gets its version
     /// stamp: a launch otherwise leaves it as it was (#260).
     /// </summary>
-    private static XRStartMode ReadConfig(out bool openVRFallback)
+    private static XRStartMode ReadConfig()
     {
         var mode = XRStartMode.Auto;
-        openVRFallback = true;
         try
         {
             string path = Path.Combine(Paths.ConfigPath, ConfigFileName);
             bool existed = File.Exists(path);
+            // Through its own ConfigFile: the enum below no longer has OpenVR, so BepInEx reads that value as Auto.
+            bool savedOpenVR = XRStartDecision.IsRetiredMode(
+                new ConfigFile(path, false) { SaveOnConfigSet = false }
+                    .Bind("Runtime", "Mode", "")
+                    .Value
+            );
             var config = new ConfigFile(path, false) { SaveOnConfigSet = false };
             var modeEntry = config.Bind(
                 "Runtime",
@@ -170,25 +196,20 @@ public static class Preload
                     + "Auto: the default; starts VR only when SteamVR is already running with a headset; never starts SteamVR. "
                     + "Otherwise the game plays flat; start SteamVR and the headset first, then the game.\n"
                     + "OpenXR: force the system's active OpenXR runtime (SteamVR, Oculus, WMR, Monado, ...); use it for runtimes other than SteamVR.\n"
-                    + "OpenVR: force SteamVR through Valve's OpenVR plugin; try it when OpenXR does not start.\n"
                     + "Disabled: play flat; PeakXR removes the XR manifests it installed.\n"
-                    + "Launch options -peakxr-novr, -peakxr-openvr and -peakxr-openxr override this setting."
+                    + "Launch options -peakxr-novr and -peakxr-openxr override this setting."
             );
-            var fallbackEntry = config.Bind(
-                "Runtime",
-                "OpenVRFallback",
-                true,
-                "With Mode = OpenXR, also install Valve's OpenVR plugin so the game can switch to it "
-                    + "when OpenXR does not start (plugin setting XR.FallbackToOpenVR)."
-            );
+            // Removed setting. Bound first: only that takes a saved key out of the orphans BepInEx writes back.
+            config.Bind("Runtime", "OpenVRFallback", true);
+            config.Remove(new ConfigDefinition("Runtime", "OpenVRFallback"));
             var versionEntry = config.Bind("Runtime", "Version", 0, "Set by PeakXR; do not edit.");
             mode = XRStartDecision.Migrate(
                 modeEntry.Value,
+                savedOpenVR,
                 versionEntry.Value,
                 existed,
                 out bool changed
             );
-            openVRFallback = fallbackEntry.Value;
             if (changed)
             {
                 modeEntry.Value = mode;
@@ -198,9 +219,12 @@ public static class Preload
                     $"Config {ConfigFileName}: saved version {XRStartDecision.ConfigVersion}"
                 );
             }
-            Log.LogInfo(
-                $"Config {ConfigFileName}: Mode = {mode}, OpenVRFallback = {openVRFallback}"
-            );
+            if (savedOpenVR)
+                Log.LogWarning(
+                    "Runtime.Mode = OpenVR is removed: PeakXR starts VR through OpenXR only. Saved Mode = OpenXR; "
+                        + "set SteamVR as the OpenXR runtime in SteamVR's settings, or use Mode = Auto"
+                );
+            Log.LogInfo($"Config {ConfigFileName}: Mode = {mode}");
         }
         catch (Exception e)
         {

@@ -55,23 +55,29 @@ Reports stay on your computer. PeakXR sends nothing over the network. Player nam
 With `Mode = Auto` (the default), the preloader checks once, before the game starts, whether SteamVR is running with a headset. It never starts SteamVR to find out. One line near the top of `BepInEx/LogOutput.log` gives the result:
 
 ```
-[detect] proton state <state>; OpenVR <outcome> in <ms> ms (<note>); OpenXR runtime <kind> '<manifest>'; <reason> <runtime> after <ms> ms
+[detect] proton state <state>; headset <outcome> in <ms> ms (<note>); <reason> <runtime> after <ms> ms
 ```
 
 - `proton state` is the value Proton's helper leaves in the registry: `none` outside Proton (always on Windows), `-1` when SteamVR was not running as the game started, `1` when it was ready. `0 -> 1 after <ms> ms` means the helper was still starting and PeakXR waited for it.
-- `OpenVR` is what one Background init of the shipped `openvr_api.dll` found. That kind of init never starts SteamVR. The outcomes:
-  - `Headset`: SteamVR runs and device 0 is a connected headset. VR starts.
-  - `NoHeadset`: SteamVR runs, but device 0 is not a connected headset. The note gives what device 0 reported.
-  - `NoServer`: SteamVR was not running. Under Proton with state `-1` no VR DLL is loaded at all, and the note says `Proton state -1`.
-  - `NotInstalled`: no SteamVR is registered (`no OpenVR runtime registered`), or the package lacks the DLL (`openvr_api.dll not packaged`).
-  - `Failed`: the init or a call after it failed. The note has OpenVR's error name or the cause. `last probe did not finish` means the previous launch died inside the check; this launch skipped it and plays flat, and the next launch checks again.
-  - `TimedOut`: no answer in time (`no answer`, or `Proton still initialising`). Proton's helper gets up to 5 s, then the OpenVR check gets its own 4 s, so the launch waits at most 9 s. A timeout also ends as `NoHeadset Disabled`.
-- `missing export <name>` in the note means the `openvr_api.dll` in `BepInEx/patchers/PeakXR/RuntimeDeps/OpenVR` lacks a function PeakXR calls. SteamVR may be fine: the file is damaged or replaced, or PeakXR has a bug. Reinstall PeakXR, and report it if the line stays.
-- `OpenXR runtime` is the active OpenXR runtime's kind (`SteamVR`, `Wine` for Proton's bridge, `Other`, `Unreadable` or `None`) and its manifest path. With a headset, `SteamVR` and `Wine` start OpenXR, and the rest start OpenVR.
-- The end is the verdict: `Detected OpenXR`, `Detected OpenVR` or `NoHeadset Disabled`.
+- `headset` is what OpenXR said about a headset. Under Proton that is the answer its helper already got from the host's OpenXR runtime, so PeakXR loads nothing. On Windows PeakXR first looks for a running `vrserver.exe`, so that asking never starts SteamVR, and then asks SteamVR's OpenXR runtime itself. The outcomes:
+  - `Headset`: SteamVR runs and OpenXR has a headset. VR starts. The note is `xrGetSystem 0` on Windows, and there is none under Proton.
+  - `NoHeadset`: OpenXR reports no headset. On Windows the note is `xrGetSystem -35`. Under Proton it is `Proton's OpenXR found no headset; is SteamVR the active OpenXR runtime?`: turn the headset on, and check that SteamVR is set as the OpenXR runtime in its settings.
+  - `NoServer`: SteamVR was not running (`vrserver not running`, or `Proton state -1`).
+  - `NotInstalled`: a file is missing: SteamVR's OpenXR manifest (`<path>steamxr_win64.json not found`) or PeakXR's own loader (`openxr_loader.dll not packaged`).
+  - `Failed`: the check itself failed, and the note has the call and its OpenXR result, such as `xrCreateInstance -2`, or the error. SteamVR can answer with a failed `xrCreateInstance` when the headset is off. An access error can mean that SteamVR runs as administrator and PEAK does not. `last probe did not finish` means the previous launch died inside the check; this launch skipped it and plays flat, and the next launch checks again.
+  - `TimedOut`: no answer in time (`no answer` on Windows, `Proton still initialising` under Proton).
+- `missing export <name>` in the note means the `openxr_loader.dll` in `BepInEx/patchers/PeakXR/RuntimeDeps/OpenXR` lacks a function PeakXR calls. SteamVR may be fine: the file is damaged or replaced, or PeakXR has a bug. Reinstall PeakXR, and report it if the line stays.
+- The end is the verdict: `Detected OpenXR`, or `NoHeadset Disabled` for every outcome but `Headset`.
 
-Later in the preloader's output come `PEAKXR_START=<reason>` and `PEAKXR_RUNTIME=<runtime>`, which the plugin reads. They are there on every launch, also when `Mode`, `-peakxr-novr`, `-peakxr-openxr` or `-peakxr-openvr` settles the start without a check (`Flat` or `Forced`, no `[detect]` line). The plugin's first line repeats both as `runtime <runtime>, start <reason>`, and a bug report's `report.txt` has them too. A game that the collector step restarted logs `[detect] inherited <reason> <runtime>` and checks nothing again.
+The check waits up to 5 s for Proton's helper. On Windows it takes up to 10 s, only while SteamVR runs; several seconds are normal there with the headset off. `Mode = OpenXR` and `-peakxr-novr` skip it.
 
-Before each call into Valve's DLL the preloader writes `OpenVR probe: calling <name>` to `BepInEx/PeakXR-probe.log`, one line at a time, so the file survives a crash (BepInEx writes `LogOutput.log` only later, after the preloader). If the game crashes while it starts, the last line of that file names the call it died in. The next launch notices the check did not finish, skips it once and starts flat, with a warning in the log; the launch after that checks again. `-peakxr-novr` starts the game without the check every time. Send `BepInEx/PeakXR-probe.log` with your report.
+Two more lines are about `XR_RUNTIME_JSON`, the variable that picks an OpenXR runtime for one program:
 
-When the check found a headset but no runtime started after all, the log has one warning, `[xr.bootstrap] the headset was seen at launch but no XR runtime started`, with the runtime's error, and the game plays flat without a title notice. Restart the game once SteamVR and the headset are on. A forced start that fails logs `[xr.bootstrap] No XR runtime started` instead and says so on the title screen.
+- `[detect] XR_RUNTIME_JSON=<path>` (Windows): PeakXR chose SteamVR's OpenXR runtime for this game, so VR works when another runtime is active. The system setting stays. The line is missing when you set the variable yourself, because PeakXR then keeps your value. When PEAK runs as administrator, OpenXR ignores the variable and uses the active runtime.
+- `XR_RUNTIME_JSON names a Linux runtime the game cannot load; ignored in the game, which uses Proton's`: your launch options or environment set the variable to a Linux file, and Proton 9 or older passed it to the game. Newer Proton keeps it from the game, so the line does not appear there. SteamVR and Proton still see your value.
+
+Later in the preloader's output come `PEAKXR_START=<reason>` and `PEAKXR_RUNTIME=<runtime>`, which the plugin reads. They are there on every launch, also when `Mode`, `-peakxr-novr` or `-peakxr-openxr` settles the start without a check (`Flat` or `Forced`, no `[detect]` line). The plugin's first line repeats both as `runtime <runtime>, start <reason>`, and a bug report's `report.txt` has them too. A game that the collector step restarted logs `[detect] inherited <reason> <runtime>` and checks nothing again.
+
+On Windows, while SteamVR runs, the preloader writes `OpenXR probe: calling <name>` before each call into the OpenXR loader to `BepInEx/PeakXR-probe.log`, one line at a time, so the file survives a crash (BepInEx writes `LogOutput.log` only later, after the preloader). If the game crashes while it starts, the last line of that file names the call it died in. The next launch notices the check did not finish, skips it once and starts flat, with a warning in the log; the launch after that checks again. `-peakxr-novr` starts the game without the check every time. Send `BepInEx/PeakXR-probe.log` with your report. Under Proton the check loads no DLL and writes no such file: one you find there comes from 0.5.0 or older, so send `LogOutput.log` alone.
+
+When the check found a headset but OpenXR did not start after all, the log has one warning, `[xr.bootstrap] the headset was seen at launch but no XR runtime started`, with the runtime's error, and the game plays flat without a title notice. Restart the game once SteamVR and the headset are on. A forced start that fails logs `[xr.bootstrap] No XR runtime started` instead and says so on the title screen.

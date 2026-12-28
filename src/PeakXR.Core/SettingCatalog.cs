@@ -961,7 +961,6 @@ public static class SettingCatalog
             "UI|EvenPaper",
             "XR|DepthSubmission",
             "XR|StartTimeoutSeconds",
-            "XR|FallbackToOpenVR",
             "XR|PauseInputOnFocusLoss",
             "Debug|PingProbe",
             "Avatar|NeckBack",

@@ -15,12 +15,11 @@ namespace PeakXR.Preloader;
 internal enum RuntimeMode
 {
     OpenXR,
-    OpenVR,
     Disabled,
 }
 
 /// <summary>
-/// Puts one runtime's native plugin DLLs into &lt;Game&gt;_Data/Plugins/x86_64/ and its
+/// Puts the OpenXR runtime's native plugin DLLs into &lt;Game&gt;_Data/Plugins/x86_64/ and its
 /// UnitySubsystemsManifest.json into &lt;Game&gt;_Data/UnitySubsystems/&lt;libraryName&gt;/.
 ///
 /// Every file it writes is recorded with its SHA-256 in a state file inside the data folder (shared
@@ -46,6 +45,7 @@ internal sealed class RuntimeInstaller
     private readonly ManualLogSource _log;
     private readonly string _statePath;
     private readonly Dictionary<string, string> _state = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _synced = new(StringComparer.OrdinalIgnoreCase);
 
     public RuntimeInstaller(string dataDir, string runtimeDepsDir, ManualLogSource log)
     {
@@ -55,20 +55,17 @@ internal sealed class RuntimeInstaller
         _statePath = Path.Combine(_dataDir, StateFileName);
     }
 
-    /// <summary>Installs <paramref name="mode"/> and removes PeakXR manifests of any other runtime.
-    /// With <paramref name="openVRFallback"/> and mode OpenXR, the OpenVR plugin is installed next to
-    /// it so the plugin can fall back to it when OpenXR does not start (it only registers subsystem
-    /// descriptors; nothing starts until a loader asks). Returns the mode that is actually usable
-    /// (OpenVR when OpenXR's files are missing and the fallback is on, Disabled when the runtime files are
-    /// missing).</summary>
-    public RuntimeMode Apply(RuntimeMode mode, bool openVRFallback = false)
+    /// <summary>Installs <paramref name="mode"/> and removes every file PeakXR wrote that this version does not
+    /// install, such as those of the removed OpenVR backend. Returns the mode that is actually usable (Disabled when
+    /// the runtime files are missing).</summary>
+    public RuntimeMode Apply(RuntimeMode mode)
     {
         _log.LogInfo(UserPath.Redact($"Game data folder: {_dataDir}"));
         _log.LogInfo(UserPath.Redact($"Runtime files: {_runtimeDepsDir}"));
         LoadState();
         try
         {
-            return ApplyLoaded(mode, openVRFallback);
+            return ApplyLoaded(mode);
         }
         finally
         {
@@ -77,53 +74,41 @@ internal sealed class RuntimeInstaller
         }
     }
 
-    private RuntimeMode ApplyLoaded(RuntimeMode mode, bool openVRFallback)
+    private RuntimeMode ApplyLoaded(RuntimeMode mode)
     {
         string activeManifest = null;
-        string fallbackManifest = null;
+        _synced.Clear();
         if (mode != RuntimeMode.Disabled)
         {
             activeManifest = Install(mode);
-            if (activeManifest == null && mode == RuntimeMode.OpenXR && openVRFallback)
-            {
-                activeManifest = Install(RuntimeMode.OpenVR);
-                if (activeManifest != null)
-                {
-                    _log.LogWarning("OpenXR runtime files are missing; starting with OpenVR");
-                    mode = RuntimeMode.OpenVR;
-                }
-            }
             if (activeManifest == null)
             {
                 _log.LogError(
                     $"{mode} runtime files are missing or incomplete; starting without VR"
                 );
                 mode = RuntimeMode.Disabled;
+                // A half-done install goes too.
+                _synced.Clear();
             }
         }
-        if (mode == RuntimeMode.OpenXR && openVRFallback)
-        {
-            fallbackManifest = Install(RuntimeMode.OpenVR);
-            _log.LogInfo(
-                fallbackManifest == null
-                    ? "OpenVR fallback files not found; no fallback after OpenXR"
-                    : "OpenVR plugin installed as fallback"
-            );
-        }
 
-        // Disabled: remove every file PeakXR wrote (its bytes unchanged). Switched runtime: drop every manifest
-        // except the active ones; the other runtime's DLLs stay, inert without a manifest.
-        foreach (var rel in _state.Keys.ToList())
+        foreach (var rel in _state.Keys.Where(rel => !_synced.Contains(rel)).ToList())
         {
-            if (
-                mode == RuntimeMode.Disabled
-                || (
-                    rel.StartsWith(SubsystemsFolder + "/", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(rel, activeManifest, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(rel, fallbackManifest, StringComparison.OrdinalIgnoreCase)
-                )
-            )
+            var recorded = _state[rel];
+            try
+            {
                 RemoveTracked(rel);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A second running game can hold an old DLL open; that must not turn VR off.
+                _state[rel] = recorded;
+                _log.LogWarning(
+                    UserPath.Redact(
+                        $"Could not remove {rel}, the next launch tries again: {e.Message}"
+                    )
+                );
+            }
         }
 
         ReportForeignManifests(activeManifest);
@@ -204,6 +189,7 @@ internal sealed class RuntimeInstaller
             {
                 // Same bytes as ours (state file lost, second profile): track it so Disabled removes it.
                 _state[rel] = srcHash;
+                _synced.Add(rel);
                 _log.LogDebug($"Up to date: {rel}");
                 return true;
             }
@@ -232,6 +218,7 @@ internal sealed class RuntimeInstaller
             File.Delete(dst);
         File.Move(tmp, dst);
         _state[rel] = srcHash;
+        _synced.Add(rel);
         return true;
     }
 

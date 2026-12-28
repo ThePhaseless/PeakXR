@@ -13,7 +13,7 @@ Clean-room: nothing here comes from PeakVR, PEAK_VR, LCVR, CWVR or RepoXR source
 3. **XR packages: keep OpenXR 1.16.1 + Management 4.5.4 until the first Proton run passes, then A/B 1.18.0 + 4.6.1** (both compile clean with `tools/fetch-xr-deps.sh`, verified). Skip 1.17.x.
 4. **MultiPass is the only option, and the game's own data proves it**: 0 of 20,326 compiled shader variants contain a stereo keyword. Foveation is still possible: its `_FOVEATED_RENDERING_NON_UNIFORM_RASTER` keyword is stripped, but the PC path (VRS on Direct3D12 or Vulkan) needs no shader variant. It is on by default through `Render.Foveation` (section 4). URP stripped the XR mirror and occlusion-mesh shaders: custom mirror shader needed.
 5. **Input: keep `UnityEngine.XR.InputDevices` as the primary source.** The OpenXR plugin builds its actions from interaction-profile configs, not from our `InputAction`s, so both paths see the same controls. InputDevices does not depend on the game's Input System configuration.
-6. **Proton: Proton Experimental first, Proton-CachyOS `-slr` second, Proton 11.0-2e as the stable reference.** OpenXR via wineopenxr is Valve's stated direction; keep OpenVR as the fallback.
+6. **Proton: Proton Experimental first, Proton-CachyOS `-slr` second, Proton 11.0-2e as the stable reference.** OpenXR via wineopenxr is Valve's stated direction; keep OpenVR as the fallback. (2026-12-27: OpenVR was removed; PeakXR runs on OpenXR only.)
 7. **Tooling:** xunit.v3.mtp-v2 4.0.2, coverlet.MTP 10.1.0, CSharpier 1.3.0, Meziantou + BepInEx + BUTR Harmony + Microsoft.Unity analyzers, tcli 0.2.4 via `dotnet:tcli` (works with roll-forward).
 8. **Networking:** `RaiseEvent` code in 100-199, `byte[]`, unreliable, `TargetActors` = modded peers only, <=30 Hz (matches the game's `SendRate=30`), payload well under 1000 B.
 9. **Fingers:** analog curls first (ship). XR Hands 1.9.0 data-source path is a later optional upgrade for Index per-finger data.
@@ -204,7 +204,7 @@ Decision: **keep `UnityEngine.XR.InputDevices` as the primary `VRInput` source**
 | Concern | InputDevices | Input System |
 |---|---|---|
 | Depends on game's Input System settings (update mode, background behavior, device filters) | no | yes, and we cannot see the game's runtime config |
-| Works under the Valve OpenVR plugin fallback | yes (its own device usages) | needs a separate custom device |
+| Works under the Valve OpenVR plugin fallback | yes (its own device usages). 2026-12-27: OpenVR was removed; PeakXR runs on OpenXR only. | needs a separate custom device |
 | Layout/binding lifecycle | none | layouts must exist before the device appears; `<XRController>` generic bindings are discouraged by Unity |
 | Access to `*Touch`, `GripForce` | by usage string (custom `InputFeatureUsage<bool>("TriggerTouch")`), allocation-free `TryGetFeatureValue` | typed controls, strongly named |
 | HMD pose timing | `Application.onBeforeRender` + `TryGetFeatureValue` | needs `BeforeRender` update enabled on XR devices |
@@ -249,7 +249,7 @@ Release-note mentions of VR in Valve's Proton 11.x: 11.0-1 "Fixed VR controller 
 1. **Proton Experimental** while we iterate (fastest wineopenxr fixes). Pin the version in bug reports.
 2. **Proton-CachyOS `-slr`** as an A/B partner (same wineopenxr base).
 3. **Proton 11.0-2e** as the reproducible reference for release testing; document it in the README as "tested with".
-4. Launch options: `-force-d3d11 %command%` (DXVK; wineopenxr maps `XR_KHR_D3D11_enable` to `XR_KHR_vulkan_enable`). Debug: `PROTON_LOG=+openxr,+vrclient`. Do not set `XR_RUNTIME_JSON` in the mod.
+4. Launch options: `-force-d3d11 %command%` (DXVK; wineopenxr maps `XR_KHR_D3D11_enable` to `XR_KHR_vulkan_enable`). Debug: `PROTON_LOG=+openxr,+vrclient`. Do not set `XR_RUNTIME_JSON` in the mod. (2026-12-27: this still holds under Proton, where PeakXR only clears a Linux path the game cannot use. On Windows PeakXR sets the variable for its own process while SteamVR runs, after checking that `steamxr_win64.json` exists (xr-availability.md).)
 5. SteamVR: stable **2.17.10** (hotfix 2026-09-18). Beta 2.18.3 (2026-10-10) fixes "OpenXR games crashing on launch if SteamVR wasn't already started" on Linux (verified in Steam news). Until you use that beta: start SteamVR before the game. Set SteamVR as the OpenXR runtime in SteamVR settings.
 6. Known bug to design around: wineopenxr `xrEndFrame` uses `layers[0]` size for all layers (issue #291 / #10275; quad layers after a projection layer give `XR_ERROR_POSE_INVALID`). Unity OpenXR sends only the projection layer unless composition layers are used. **No OpenXR quad/cylinder layers.** All UI stays in world space.
 
@@ -258,12 +258,12 @@ Release-note mentions of VR in Valve's Proton 11.x: 11.0-1 "Fixed VR controller 
 - Valve says "We continue to focus on OpenXR as our preferred API for new games and applications" (SteamVR 2.15 and 2.16 release notes, verified in Steam news). SteamVR 2.15-2.18 has steady OpenXR fixes.
 - OpenVR via `vrclient_x64` is the older, battle-tested Proton path. Valve's `unity-xr-plugin` v1.2.4 (2025-10-29, BSD-3) is the only OpenVR Unity XR provider; no release since.
 - Evidence for OpenXR on Linux via Unity BepInEx mods is thin: RepoXR works with WiVRn (3 reports), SteamVR only through Steam Link at 30 FPS (https://db.vronlinux.org/games/3241660.html). Nothing public for native Linux SteamVR + wineopenxr + Unity OpenXR on PEAK.
-- Decision: **OpenXR primary, OpenVR fallback** selectable in config, as in `fetch-xr-deps.sh`. First Proton run decides if the default should flip on Linux. Run both once.
+- Decision: **OpenXR primary, OpenVR fallback** selectable in config, as in `fetch-xr-deps.sh`. First Proton run decides if the default should flip on Linux. Run both once. (2026-12-27: OpenVR was removed; PeakXR runs on OpenXR only.)
 
 ### Other Linux runtimes (WiVRn, Monado, ALVR, Envision)
 
 - WiVRn latest v26.9 (2026-09-12); standalone headsets. Monado: PC headsets. Envision: GUI for Monado/WiVRn. ALVR: streams to SteamVR. xrizer / OpenComposite: OpenVR-to-OpenXR shims (https://vronlinux.org/docs/fossvr/).
-- Mod implications: (a) never enumerate Windows-registry runtimes or set `XR_RUNTIME_JSON` under Proton; honour a user-set value only; (b) enable all controller profiles (WiVRn reports Oculus/Touch Plus); (c) no quad layers; (d) hand tracking comes from the runtime (WiVRn forwards `XR_EXT_hand_tracking`; its 26.2.3/26.9 notes mention hand-tracking and skeletal fixes); (e) user env: `PRESSURE_VESSEL_FILESYSTEMS_RW=$XDG_RUNTIME_DIR/wivrn/comp_ipc` for WiVRn (vr-prior-art.md section 4.3). Nothing else changes in code.
+- Mod implications: (a) never enumerate Windows-registry runtimes or set `XR_RUNTIME_JSON` under Proton; honour a user-set value only (2026-12-27: this still holds under Proton, where PeakXR only clears a Linux path the game cannot use. On Windows PeakXR sets the variable for its own process while SteamVR runs, after checking that `steamxr_win64.json` exists (xr-availability.md).); (b) enable all controller profiles (WiVRn reports Oculus/Touch Plus); (c) no quad layers; (d) hand tracking comes from the runtime (WiVRn forwards `XR_EXT_hand_tracking`; its 26.2.3/26.9 notes mention hand-tracking and skeletal fixes); (e) user env: `PRESSURE_VESSEL_FILESYSTEMS_RW=$XDG_RUNTIME_DIR/wivrn/comp_ipc` for WiVRn (vr-prior-art.md section 4.3). Nothing else changes in code.
 
 ---
 
@@ -349,7 +349,7 @@ Options:
 |---|---|---|---|
 | A. Analog curls from controller profile | Index: `trigger` (index), `grip` (squeeze, shared by middle/ring/pinky), `thumbstickTouched`/`trackpadTouched`/`primaryTouched`/`secondaryTouched` (thumb), `gripForce` | every runtime and the OpenVR fallback; no extra DLLs | trivial; existing `FingerCurls` in Core |
 | B. `XR_EXT_hand_tracking` via XR Hands 1.9.0 with `XR_EXT_hand_tracking_data_source` = Controller and `XR_EXT_hand_joints_motion_range` = conforming to controller | 26 joints per hand, per-finger curls on Index (SteamVR synthesizes from the Index's per-finger capacitive sensing, community report) | SteamVR >= 2.7 (data source) with an Index; Quest hand tracking via Link/Steam Link/Virtual Desktop; WiVRn | needs OpenXR >= 1.18.0, XR Hands 1.9.0, core-utils 2.6.0, `UnityOpenXRHands.dll`; unverified under wineopenxr; 3 extra DLLs |
-| C. SteamVR Skeleton input (OpenVR `GetSkeletalSummaryData`) | per-finger curls | OpenVR backend only | only if the OpenVR fallback needs it |
+| C. SteamVR Skeleton input (OpenVR `GetSkeletalSummaryData`) | per-finger curls | OpenVR backend only | only if the OpenVR fallback needs it. 2026-12-27: OpenVR was removed; PeakXR runs on OpenXR only. |
 
 Best practice in 2026 (doc: XR Hands 1.9.0 `handtrackingdatasource.md`): request the data source per hand (`Tracked Hand`, `Controller`, `Both`), query the active one each frame with `XRHandSubsystem.TryGetExtendedData<HandTrackingDataSource>(Handedness, out ...)`, and treat the preference as a hint. For controller-driven hands pair it with Hand Joints Motion Range so the joints conform to the held controller.
 
@@ -380,7 +380,7 @@ Decision:
 | Input | `UnityEngine.XR.InputDevices`; Input System layouts as secondary | game Input System 1.19.0 | OpenXR docs + decompile | independent of the game's Input System config; same controls via profiles | none; enable all profiles |
 | Proton | Experimental (dev), Proton-CachyOS `-slr` (A/B), 11.0-2e (reference) | 11.0-2e / cachyos-11.0-20261014-slr | https://github.com/ValveSoftware/Proton/releases | newest wineopenxr, known layer bug avoided | none |
 | SteamVR | stable 2.17.10; beta 2.18.3+ fixes OpenXR launch crash on Linux | 2.17.10 | Steam news app 250820 | Valve prefers OpenXR | note start-order |
-| Runtime API | OpenXR primary, Valve OpenVR plugin fallback | OpenVR plugin v1.2.4 | https://github.com/ValveSoftware/unity-xr-plugin | OpenXR is Valve's direction; OpenVR is battle-tested on Proton | none |
+| Runtime API | OpenXR primary, Valve OpenVR plugin fallback | OpenVR plugin v1.2.4 | https://github.com/ValveSoftware/unity-xr-plugin | OpenXR is Valve's direction; OpenVR is battle-tested on Proton. 2026-12-27: OpenVR was removed; PeakXR runs on OpenXR only. | none |
 | Test framework | xunit.v3.mtp-v2 | 4.0.2 | https://xunit.net/docs/getting-started/v3/getting-started | active line; v2 is frozen; passes 162/162 on net10 | `xunit 2.9.2` -> `xunit.v3.mtp-v2 4.0.2`, `OutputType Exe`, `global.json` MTP runner, drop Test.Sdk + runner.visualstudio |
 | Coverage | coverlet.MTP | 10.1.0 | https://www.nuget.org/packages/coverlet.MTP | tested: 94.3% on Core | new |
 | Formatter | CSharpier | 1.3.0 | https://csharpier.com | deterministic, mise `dotnet:csharpier` | new |

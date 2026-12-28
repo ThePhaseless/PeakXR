@@ -6,17 +6,19 @@ public class XRStartDecisionTests
 
     [Theory]
     [InlineData(XRStartMode.Auto, "-peakxr-openxr -peakxr-novr", XRStartMode.Disabled)]
-    [InlineData(XRStartMode.OpenVR, "-peakxr-novr -peakxr-openvr", XRStartMode.Disabled)]
+    [InlineData(XRStartMode.OpenXR, "-peakxr-novr -peakxr-openvr", XRStartMode.Disabled)]
+    [InlineData(XRStartMode.Auto, "-peakxr-openvr -peakxr-novr", XRStartMode.Disabled)]
     [InlineData(XRStartMode.OpenXR, "-peakxr-novr", XRStartMode.Disabled)]
-    [InlineData(XRStartMode.Auto, "-peakxr-openxr -peakxr-openvr", XRStartMode.OpenVR)]
+    [InlineData(XRStartMode.Auto, "-peakxr-openxr -peakxr-openvr", XRStartMode.OpenXR)]
     [InlineData(XRStartMode.Disabled, "-peakxr-openvr -peakxr-openxr", XRStartMode.OpenXR)]
-    [InlineData(XRStartMode.Auto, " -PEAKXR-OpenVR ", XRStartMode.OpenVR)]
+    // The retired OpenVR flag asked for VR, so it still forces it.
+    [InlineData(XRStartMode.Auto, "-peakxr-openvr", XRStartMode.OpenXR)]
+    [InlineData(XRStartMode.Auto, " -PEAKXR-OpenVR ", XRStartMode.OpenXR)]
     [InlineData(XRStartMode.Auto, "-PEAKXR-NOVR", XRStartMode.Disabled)]
     [InlineData(XRStartMode.Auto, "", XRStartMode.Auto)]
     [InlineData(XRStartMode.Auto, "+connect_lobby 123", XRStartMode.Auto)]
     [InlineData(XRStartMode.Disabled, "", XRStartMode.Disabled)]
     [InlineData(XRStartMode.OpenXR, "", XRStartMode.OpenXR)]
-    [InlineData(XRStartMode.OpenVR, "", XRStartMode.OpenVR)]
     public void Choose_NoVRWins_ThenTheLastRuntimeFlag_ThenTheConfig(
         XRStartMode config,
         string args,
@@ -32,12 +34,11 @@ public class XRStartDecisionTests
 
     [Fact]
     public void Choose_WithoutArgumentsKeepsTheConfig() =>
-        Assert.Equal(XRStartMode.OpenVR, XRStartDecision.Choose(XRStartMode.OpenVR, null));
+        Assert.Equal(XRStartMode.OpenXR, XRStartDecision.Choose(XRStartMode.OpenXR, null));
 
     [Theory]
     [InlineData(XRStartMode.Disabled, XRStartMode.Disabled, XRStartReason.Flat)]
     [InlineData(XRStartMode.OpenXR, XRStartMode.OpenXR, XRStartReason.Forced)]
-    [InlineData(XRStartMode.OpenVR, XRStartMode.OpenVR, XRStartReason.Forced)]
     public void ForChoice_AnExplicitChoiceIsFlatOrForced(
         XRStartMode choice,
         XRStartMode runtime,
@@ -56,16 +57,40 @@ public class XRStartDecisionTests
         );
 
     [Theory]
-    // The old default was OpenXR: it never counts as a forced choice.
-    [InlineData(XRStartMode.OpenXR, 0, true, XRStartMode.Auto, true)]
-    [InlineData(XRStartMode.OpenVR, 0, true, XRStartMode.OpenVR, true)]
-    [InlineData(XRStartMode.Disabled, 0, true, XRStartMode.Disabled, true)]
-    [InlineData(XRStartMode.Auto, 0, false, XRStartMode.Auto, true)]
-    [InlineData(XRStartMode.OpenXR, 1, true, XRStartMode.OpenXR, false)]
-    [InlineData(XRStartMode.Auto, 1, true, XRStartMode.Auto, false)]
-    [InlineData(XRStartMode.Disabled, 2, true, XRStartMode.Disabled, false)]
+    [InlineData("OpenVR", true)]
+    [InlineData(" openvr ", true)]
+    [InlineData("OpenXR", false)]
+    [InlineData(null, false)]
+    public void IsRetiredMode_IsTheSavedOpenVR(string savedMode, bool expected) =>
+        Assert.Equal(expected, XRStartDecision.IsRetiredMode(savedMode));
+
+    [Theory]
+    [InlineData("/home/x/.steam/steam/steamapps/common/SteamVR/steamxr_linux64.json", true)]
+    [InlineData("/usr/share/openxr/1/openxr_wivrn.json", true)]
+    [InlineData(@"C:\openxr\wineopenxr64.json", false)]
+    [InlineData(@"C:\Program Files (x86)\Steam\steamapps\common\SteamVR\steamxr_win64.json", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsLinuxManifest_IsAPathTheWindowsLoaderCannotUse(string path, bool expected) =>
+        Assert.Equal(expected, XRStartDecision.IsLinuxManifest(path));
+
+    [Theory]
+    // The default before version 1 was OpenXR: it never counts as a forced choice.
+    [InlineData(XRStartMode.OpenXR, false, 0, true, XRStartMode.Auto, true)]
+    [InlineData(XRStartMode.Disabled, false, 0, true, XRStartMode.Disabled, true)]
+    [InlineData(XRStartMode.Auto, false, 0, false, XRStartMode.Auto, true)]
+    [InlineData(XRStartMode.OpenXR, false, 1, true, XRStartMode.OpenXR, true)]
+    [InlineData(XRStartMode.Auto, false, 1, true, XRStartMode.Auto, true)]
+    [InlineData(XRStartMode.Disabled, false, 1, true, XRStartMode.Disabled, true)]
+    [InlineData(XRStartMode.OpenXR, false, 2, true, XRStartMode.OpenXR, false)]
+    [InlineData(XRStartMode.Disabled, false, 2, true, XRStartMode.Disabled, false)]
+    // BepInEx cannot parse a saved OpenVR and hands over the default, Auto.
+    [InlineData(XRStartMode.Auto, true, 0, true, XRStartMode.OpenXR, true)]
+    [InlineData(XRStartMode.Auto, true, 1, true, XRStartMode.OpenXR, true)]
+    [InlineData(XRStartMode.Auto, true, 2, true, XRStartMode.OpenXR, true)]
     public void Migrate_StampsOldFilesOnce(
         XRStartMode saved,
+        bool savedOpenVR,
         int version,
         bool fileExisted,
         XRStartMode expected,
@@ -74,220 +99,57 @@ public class XRStartDecisionTests
     {
         Assert.Equal(
             expected,
-            XRStartDecision.Migrate(saved, version, fileExisted, out bool changed)
+            XRStartDecision.Migrate(saved, savedOpenVR, version, fileExisted, out bool changed)
         );
         Assert.Equal(expectedChanged, changed);
     }
 
     [Theory]
-    [InlineData(null, null)]
-    [InlineData(-1, OpenVRProbe.NoServer)]
-    [InlineData(0, null)]
-    [InlineData(1, null)]
-    [InlineData(7, null)]
-    public void FromProtonState_OnlyAFailedInitDecides(int? state, OpenVRProbe? expected) =>
-        Assert.Equal(expected, XRStartDecision.FromProtonState(state));
+    [InlineData(-1, true, HeadsetProbe.NoServer)]
+    // The registry's REG_DWORD, read as signed.
+    [InlineData(unchecked((int)0xFFFFFFFFu), false, HeadsetProbe.NoServer)]
+    [InlineData(0, false, HeadsetProbe.TimedOut)]
+    [InlineData(0, true, HeadsetProbe.TimedOut)]
+    [InlineData(1, true, HeadsetProbe.Headset)]
+    [InlineData(1, false, HeadsetProbe.NoHeadset)]
+    [InlineData(7, true, HeadsetProbe.Failed)]
+    public void FromProton_AHeadsetNeedsStateOneAndTheOpenXRSystem(
+        int state,
+        bool openXRSystem,
+        HeadsetProbe expected
+    ) => Assert.Equal(expected, XRStartDecision.FromProton(state, openXRSystem));
+
+    [Theory]
+    [InlineData(0, HeadsetProbe.Headset)]
+    [InlineData(-35, HeadsetProbe.NoHeadset)]
+    [InlineData(-2, HeadsetProbe.Failed)]
+    public void FromSystem_ReadsTheXrResult(int result, HeadsetProbe expected) =>
+        Assert.Equal(expected, XRStartDecision.FromSystem(result));
 
     [Fact]
-    public void FromProtonState_ReadsTheRegistryDwordAsSigned() =>
-        Assert.Equal(
-            OpenVRProbe.NoServer,
-            XRStartDecision.FromProtonState(unchecked((int)0xFFFFFFFFu))
-        );
-
-    private const string SteamVRRoot = @"C:\Program Files (x86)\Steam\steamapps\common\SteamVR";
-
-    private static string Manifest(string libraryPath, string name = "Runtime") =>
-        $$"""{ "file_format_version": "1.0.0", "runtime": { "name": "{{name}}", "library_path": "{{libraryPath}}" } }""";
-
-    [Theory]
-    // Inside the SteamVR folder that VR_GetRuntimePath reports, whatever the separators or case.
-    [InlineData(
-        SteamVRRoot + @"\custom.json",
-        @"bin\\win64\\vrclient_x64.dll",
-        "Runtime",
-        SteamVRRoot,
-        XRRuntimeKind.SteamVR
-    )]
-    [InlineData(
-        @"c:/program files (x86)/steam/steamapps/common/steamvr/custom.json",
-        "vrclient_x64.dll",
-        "Runtime",
-        SteamVRRoot + @"\",
-        XRRuntimeKind.SteamVR
-    )]
-    [InlineData(
-        @"D:\SteamVR\steamxr_win64.json",
-        "vrclient_x64.dll",
-        "Runtime",
-        null,
-        XRRuntimeKind.SteamVR
-    )]
-    [InlineData(@"D:\vr\a.json", "vrclient_x64.dll", "SteamVR", "", XRRuntimeKind.SteamVR)]
-    // A sibling folder that only shares the prefix is not inside it.
-    [InlineData(
-        SteamVRRoot + @"2\custom.json",
-        "vrclient_x64.dll",
-        "Runtime",
-        SteamVRRoot,
-        XRRuntimeKind.Other
-    )]
-    // The library name behind escaped backslashes.
-    [InlineData(
-        @"D:\vr\a.json",
-        @"C:\\SteamVR\\bin\\steamxr_x64.dll",
-        "Runtime",
-        null,
-        XRRuntimeKind.SteamVR
-    )]
-    [InlineData(
-        @"D:\vr\a.json",
-        @"C:\\SteamVR\\bin\\\u0073teamxr_x64.dll",
-        "Runtime",
-        null,
-        XRRuntimeKind.SteamVR
-    )]
-    [InlineData(
-        @"C:\windows\system32\wineopenxr64.json",
-        "runtime.dll",
-        "Wine OpenXR",
-        null,
-        XRRuntimeKind.Wine
-    )]
-    [InlineData(@"C:\vr\runtime.json", "WINEOPENXR.dll", "Runtime", null, XRRuntimeKind.Wine)]
-    // Virtual Desktop, Meta, and Linux runtimes a Windows game cannot load.
-    [InlineData(
-        @"C:\Program Files\Virtual Desktop Streamer\OpenXR\virtualdesktop-openxr.json",
-        @"virtualdesktop-openxr.dll",
-        "VirtualDesktopXR",
-        SteamVRRoot,
-        XRRuntimeKind.Other
-    )]
-    [InlineData(
-        @"C:\Program Files\Oculus\Support\oculus-runtime\oculus_openxr_64.json",
-        @".\\LibOVRRT64_1.dll",
-        "Oculus",
-        SteamVRRoot,
-        XRRuntimeKind.Other
-    )]
-    [InlineData(
-        "/usr/share/openxr/1/openxr_wivrn.json",
-        "../../../lib/wivrn/libopenxr_wivrn.so",
-        "WiVRn",
-        null,
-        XRRuntimeKind.Other
-    )]
-    [InlineData(@"C:\vr\monado.json", "/usr/lib/libmonado.so", "Monado", null, XRRuntimeKind.Other)]
-    // A Linux SteamVR manifest is still one the Windows loader cannot use.
-    [InlineData(
-        "/home/x/.steam/steam/steamapps/common/SteamVR/steamxr_linux64.json",
-        "bin/linux64/vrclient.so",
-        "SteamVR",
-        "/home/x/.steam/steam/steamapps/common/SteamVR",
-        XRRuntimeKind.Other
-    )]
-    public void Classify_NamesTheActiveRuntime(
-        string manifestPath,
-        string libraryPath,
-        string name,
-        string openVRRuntimePath,
-        XRRuntimeKind expected
-    ) =>
-        Assert.Equal(
-            expected,
-            XRStartDecision.Classify(manifestPath, Manifest(libraryPath, name), openVRRuntimePath)
-        );
-
-    // The manifests as shipped (docs/research/xr-availability.md): Proton's has no name; SteamVR's library is relative.
-    [Theory]
-    [InlineData(
-        @"C:\openxr\wineopenxr64.json",
-        """{"runtime": {"library_path": "C:\\windows\\system32\\wineopenxr.dll"}}""",
-        XRRuntimeKind.Wine
-    )]
-    [InlineData(
-        SteamVRRoot + @"\steamxr_win64.json",
-        """{ "file_format_version": "1.0.0", "runtime": { "library_path": "bin\\vrclient_x64.dll", "name": "SteamVR", "VALVE_runtime_is_steamvr": true } }""",
-        XRRuntimeKind.SteamVR
-    )]
-    public void Classify_TheShippedManifests(
-        string manifestPath,
-        string manifestText,
-        XRRuntimeKind expected
-    ) => Assert.Equal(expected, XRStartDecision.Classify(manifestPath, manifestText, SteamVRRoot));
-
-    [Theory]
-    [InlineData(null, "{}")]
-    [InlineData("", "{}")]
-    [InlineData(@"C:\vr\a.json", null)]
-    [InlineData(@"C:\vr\a.json", "")]
-    public void Classify_NoValueOrNoFileIsNone(string manifestPath, string manifestText) =>
-        Assert.Equal(
-            XRRuntimeKind.None,
-            XRStartDecision.Classify(manifestPath, manifestText, SteamVRRoot)
-        );
-
-    [Theory]
-    [InlineData("{ not json")]
-    [InlineData("""{ "runtime": { "name": "SteamVR" } }""")]
-    [InlineData("""{ "library_path": "steamxr.dll" }""")]
-    [InlineData("""{ "runtime": { "name": "x", "library_path": "bad\q.dll" } }""")]
-    public void Classify_NoRuntimeOrNoLibraryIsUnreadable(string manifestText) =>
-        Assert.Equal(
-            XRRuntimeKind.Unreadable,
-            XRStartDecision.Classify(
-                SteamVRRoot + @"\steamxr_win64.json",
-                manifestText,
-                SteamVRRoot
-            )
-        );
-
-    [Theory]
-    [InlineData(XRRuntimeKind.SteamVR, XRStartMode.OpenXR)]
-    [InlineData(XRRuntimeKind.Wine, XRStartMode.OpenXR)]
-    [InlineData(XRRuntimeKind.None, XRStartMode.OpenVR)]
-    [InlineData(XRRuntimeKind.Other, XRStartMode.OpenVR)]
-    [InlineData(XRRuntimeKind.Unreadable, XRStartMode.OpenVR)]
-    public void Detect_AHeadsetStartsVR_OpenXROnlyThroughSteamVR(
-        XRRuntimeKind kind,
-        XRStartMode runtime
-    )
+    public void Detect_AHeadsetStartsOpenXR()
     {
-        XRStartVerdict verdict = XRStartDecision.Detect(OpenVRProbe.Headset, kind);
-        Assert.Equal(runtime, verdict.Runtime);
+        XRStartVerdict verdict = XRStartDecision.Detect(HeadsetProbe.Headset);
+        Assert.Equal(XRStartMode.OpenXR, verdict.Runtime);
         Assert.Equal(XRStartReason.Detected, verdict.Reason);
     }
 
-    public static TheoryData<OpenVRProbe, XRRuntimeKind> NoHeadsetCases()
-    {
-        var cases = new TheoryData<OpenVRProbe, XRRuntimeKind>();
-        foreach (
-            OpenVRProbe probe in new[]
-            {
-                OpenVRProbe.NoServer,
-                OpenVRProbe.NoHeadset,
-                OpenVRProbe.NotInstalled,
-                OpenVRProbe.Failed,
-                OpenVRProbe.TimedOut,
-            }
-        )
-        foreach (XRRuntimeKind kind in Enum.GetValues<XRRuntimeKind>())
-            cases.Add(probe, kind);
-        return cases;
-    }
-
     [Theory]
-    [MemberData(nameof(NoHeadsetCases))]
-    public void Detect_AnythingButAHeadsetPlaysFlat(OpenVRProbe probe, XRRuntimeKind kind)
+    [InlineData(HeadsetProbe.NotInstalled)]
+    [InlineData(HeadsetProbe.NoServer)]
+    [InlineData(HeadsetProbe.NoHeadset)]
+    [InlineData(HeadsetProbe.Failed)]
+    [InlineData(HeadsetProbe.TimedOut)]
+    public void Detect_AnythingButAHeadsetPlaysFlat(HeadsetProbe probe)
     {
-        XRStartVerdict verdict = XRStartDecision.Detect(probe, kind);
+        XRStartVerdict verdict = XRStartDecision.Detect(probe);
         Assert.Equal(XRStartMode.Disabled, verdict.Runtime);
         Assert.Equal(XRStartReason.NoHeadset, verdict.Reason);
     }
 
     [Theory]
     [InlineData("Detected", "OpenXR", XRStartReason.Detected, XRStartMode.OpenXR)]
-    [InlineData(" forced ", "openvr", XRStartReason.Forced, XRStartMode.OpenVR)]
+    [InlineData(" forced ", "openxr", XRStartReason.Forced, XRStartMode.OpenXR)]
     [InlineData("NoHeadset", "Disabled", XRStartReason.NoHeadset, XRStartMode.Disabled)]
     [InlineData("Flat", "DISABLED", XRStartReason.Flat, XRStartMode.Disabled)]
     public void TryInherit_TheRestartedGameReusesTheParentsVerdict(
@@ -317,6 +179,7 @@ public class XRStartDecisionTests
     [InlineData("Detected", "garbage")]
     [InlineData("2", "OpenXR")]
     [InlineData("Detected", "1")]
+    [InlineData("Forced", "OpenVR")]
     // Auto is a choice, never a runtime the parent started.
     [InlineData("Detected", "Auto")]
     public void TryInherit_AMissingOrUnknownValueProbesAgain(string envStart, string envRuntime) =>
@@ -367,24 +230,18 @@ public class XRStartDecisionTests
     public void TheContractNamesStayPut()
     {
         Assert.Equal("PEAKXR_START", XRStartDecision.EnvVar);
-        Assert.Equal(1, XRStartDecision.ConfigVersion);
+        Assert.Equal(2, XRStartDecision.ConfigVersion);
     }
 }
 
 public class XRStartDecisionBudgetTests
 {
-    // #260: under Proton a running headset's Background init took 2133-2185 ms, after a 1.8-3.5 s Proton wait.
+    // #152: a failing xrCreateInstance took 5.5 s on Windows.
     [Fact]
-    public void OpenVRWait_IsItsOwn_WithRoomForASlowerInit() =>
-        Assert.True(XRStartDecision.OpenVRWait >= TimeSpan.FromSeconds(4));
-
-    [Fact]
-    public void DetectLimit_IsTheProtonWaitPlusTheOpenVRWait_AndStaysBounded()
-    {
-        Assert.Equal(
-            XRStartDecision.ProtonWait + XRStartDecision.OpenVRWait,
-            XRStartDecision.DetectLimit
+    public void OpenXRWait_OutlastsAFailingRuntime_AndStaysBounded() =>
+        Assert.InRange(
+            XRStartDecision.OpenXRWait,
+            TimeSpan.FromSeconds(6),
+            TimeSpan.FromSeconds(10)
         );
-        Assert.True(XRStartDecision.DetectLimit <= TimeSpan.FromSeconds(10));
-    }
 }
