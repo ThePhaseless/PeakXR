@@ -13,25 +13,6 @@ public class UiReviewTests
     }
 
     [Fact]
-    public void ButtonLabelPlate_KeepsBothTextColoursAt4p5_EvenOverSnow()
-    {
-        float under = MenuBackplate.WorstUnder(ButtonLabelStyle.PlateOpacity);
-        Assert.True(Contrast.Ratio(Contrast.Luminance(Vector3.One), under) >= Contrast.MinText);
-        Assert.True(
-            Contrast.Ratio(Contrast.Luminance(ButtonLabelStyle.GlyphColor), under)
-                >= Contrast.MinText
-        );
-    }
-
-    [Fact]
-    public void ButtonGlyph_StaysReadableWhenItsLabelIsAtTheFloor()
-    {
-        // A label drawn at the smallest readable size: its button name, scaled from it, must still read.
-        int label = ReadableText.MinPixels(0.045f);
-        Assert.True(label * ButtonLabelStyle.GlyphScale * 0.045f >= ReadableText.MinDegrees);
-    }
-
-    [Fact]
     public void TitleTouchReach_IsOutsideTheAvoidBand()
     {
         Assert.False(TitleLayout.InAvoidBand(TitleLayout.TouchReach));

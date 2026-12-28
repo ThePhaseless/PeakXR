@@ -4,7 +4,7 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// The last refusal or notice cue PeakXR emitted, channel by channel, so the self-test can prove a player got all of
-/// it: the reason, the ring the eye sees, the sound and the haptic. Recording only overwrites a few fields (no
+/// it: the reason, the ring (the red plate or the notice's) the eye sees, the sound and the haptic. Recording only overwrites a few fields (no
 /// allocation), so it stays compiled into normal play. Times are one clock (the game's unscaled time).
 /// <para>Stable API, used by ui.affordance and the self-test:</para>
 /// <list type="bullet">
@@ -57,7 +57,7 @@ public sealed class CueCapture
         h.ReasonAt = time;
     }
 
-    /// <summary>This frame the cue's ring is drawn: its centre and angular diameter from the eye; whether the red
+    /// <summary>This frame the cue's plate is drawn: its centre and angular height from the eye; whether the red
     /// preview is on; how far from the eye it is, metres (0: near).</summary>
     public void Ring(
         bool isLeft,
@@ -100,7 +100,7 @@ public sealed class CueCapture
         h.PulseAt = time;
     }
 
-    /// <summary>This frame the ring's in-view edge copy is drawn at <paramref name="center"/>.</summary>
+    /// <summary>This frame the plate stands at the view's edge, at <paramref name="center"/>.</summary>
     public void Edge(bool isLeft, Vector3 center, float degrees, float time)
     {
         ref var h = ref Hand(isLeft);
@@ -322,8 +322,8 @@ public struct CueHand
     public float RingDistance;
     public float RingAt;
 
-    /// <summary>The in-view edge copy of the ring (<see cref="CueEdge"/>), drawn when the real spot is out of
-    /// sight: its centre, angular diameter and the last time it was drawn.</summary>
+    /// <summary>The plate at the view's edge (<see cref="CueEdge"/>), where it stands when the real spot is out of
+    /// sight: its centre, angular height and the last time it was drawn there.</summary>
     public Vector3 EdgeCenter;
     public float EdgeDegrees;
     public float EdgeAt;

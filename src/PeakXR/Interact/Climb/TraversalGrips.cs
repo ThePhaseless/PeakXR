@@ -96,7 +96,15 @@ internal sealed class TraversalGrips : IGripExtension
                 Affordance.DenyStamina(ctx.Left, spot);
                 break;
             default:
-                Affordance.Deny(ctx.Left, spot, reason, hint, tint);
+                // Only a rope is too flat here (TraversalRefusal.Rope): the stock text is about a wall.
+                Affordance.Deny(
+                    ctx.Left,
+                    spot,
+                    reason,
+                    hint,
+                    tint,
+                    reason == DenyReason.TooFlat ? HintText.RopeTooFlat : null
+                );
                 break;
         }
         tint = null;

@@ -10,17 +10,18 @@ using UnityEngine;
 namespace PeakXR.UI.HandWidgets;
 
 /// <summary>
-/// Moves the progress ring (A/UI_UseItemProgress.cs:5) and the friend feed container
-/// (A/GUIManager.cs:56 <c>friendProgressTF</c>, filled at :484) into hand-posed boxes on the converted
-/// HUD canvas. The widgets stay on that canvas, so the game keeps driving them and they die with the
-/// scene; everything moved is put back when a setting returns to Hud or VR UI stops. A hand at the face
-/// parks them low in view (<see cref="HandWidgetPlace"/>) instead of in front of the eyes.
+/// Moves the friend feed container (A/GUIManager.cs:56 <c>friendProgressTF</c>, filled at :484) into a hand-posed box on
+/// the converted HUD canvas; a hand at the face parks it low in view (<see cref="HandWidgetPlace"/>) instead of in front of
+/// the eyes. A hold has its progress in the plate at its target (<see cref="TargetPrompt"/>) or over the held item
+/// (<see cref="HeldHints"/>): the game's ring (A/UI_UseItemProgress.cs:5) then waits in a box, unseen, and is on the HUD
+/// while there is no such plate (<see cref="SpatialRuntime.TargetPlates"/>, <see cref="SpatialRuntime.HeldPlates"/>).
+/// The widgets stay on that canvas, so the game keeps driving them and they die with the scene; everything moved is put
+/// back when a setting returns to Hud or VR UI stops.
 /// </summary>
 [DefaultExecutionOrder(31100)]
 internal sealed class HandWidgetsRuntime : MonoBehaviour
 {
-    /// <summary>A <see cref="SpatialBox"/>, so the ring draws over the world like the labels: a held interaction's
-    /// ring under its target's label was hidden behind the food held over a fire and the flames.</summary>
+    /// <summary>Keeps the game's ring off the HUD while a plate's bar stands in for it.</summary>
     private readonly SpatialBox ring = new("PeakXR_HandRing");
     private readonly MovedWidget feed = new();
     private readonly ProgressPulseTracker pulses = new();
@@ -29,8 +30,8 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
     private ProgressSource ringSource;
     private bool ringLeft;
 
-    /// <summary>The held item whose own cast the ring showed last frame: the hide frame reads whether it finished, since
-    /// a let-go at 95-99% hides the ring as a finish does (Item.cs:909 vs :926). Null for a fill the item does not cast
+    /// <summary>The held item whose own cast ran last frame: the frame it ends on reads whether it finished, since
+    /// a let-go at 95-99% ends it as a finish does (Item.cs:909 vs :926). Null for a fill the item does not cast
     /// (the rope spool's <c>overrideProgress</c>, RopeTier.cs:120), judged by the fill.</summary>
     private Item castItem;
 
@@ -63,20 +64,15 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         }
 
         var ready = UIWorldRuntime.Ready && rig != null && gui != null && gui.hudCanvas != null;
-        var ringOnHand = ready && ringWidget != null && cfg.Ring.Value == RingPlacement.Hand;
         var feedOnHand =
             ready && gui.friendProgressTF != null && cfg.Feed.Value != FeedPlacement.Hud;
-        if (!ringOnHand)
-            ring.Restore();
-        else if (!ring.Holding)
-        {
-            ring.Move((RectTransform)gui.hudCanvas.transform, ringWidget.transform, Vector2.zero);
-            ring.SetVisible(true);
-        }
         Sync(feed, feedOnHand, feedOnHand ? gui.friendProgressTF : null, "PeakXR_HandFeed");
 
         var progress = 0f;
-        var source = ready ? ReadProgress(out progress) : ProgressSource.None;
+        var source = ProgressSource.None;
+        if (ready)
+            Progress(out source, out progress);
+        PlaceRing(ready && ringWidget != null && BarInPlate, source);
         if (source != ringSource && source != ProgressSource.None)
         {
             var c = Character.localCharacter;
@@ -95,9 +91,10 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         }
         ringSource = source;
         RingHand =
-            ringOnHand && source != ProgressSource.None ? (ringLeft ? 0 : 1)
-            : source != ProgressSource.None ? 2
-            : -1;
+            source == ProgressSource.None ? -1
+            : !ring.Holding ? 2
+            : ringLeft ? 0
+            : 1;
         // finishedCast stays set on the C# object through the frame even when the cast consumed the item.
         bool? finished = castItem != null ? castItem.finishedCast : null;
         Haptics(
@@ -109,6 +106,29 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
 
         if (ready)
             Pose(rig, cfg);
+    }
+
+    /// <summary>Off the HUD while a plate's bar shows the hold. Only a running hold moves it, so it does not go back and
+    /// forth between two.</summary>
+    private void PlaceRing(bool offHud, ProgressSource source)
+    {
+        bool plate = source switch
+        {
+            ProgressSource.None => true,
+            ProgressSource.Item => SpatialRuntime.HeldPlates,
+            _ => SpatialRuntime.TargetPlates,
+        };
+        if (!offHud || !plate)
+        {
+            ring.Restore();
+            return;
+        }
+        if (source == ProgressSource.None || ring.Holding)
+            return;
+        ring.Move((RectTransform)gui.hudCanvas.transform, ringWidget.transform, Vector2.zero);
+        ring.SetVisible(true);
+        // By alpha and not inactive: the game's own component goes on filling it.
+        ring.SetAlpha(0f);
     }
 
     private void OnBeforeRender()
@@ -148,40 +168,9 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
 
     private void Pose(VRRig rig, HandWidgetsSettings cfg)
     {
-        RingAtTarget = false;
-        RingRect = ring.Holding ? ring.Item(0) : null;
         var head = rig.Head;
         if (head == null)
             return;
-        if (ring.Holding)
-        {
-            var hand = rig.Hand(ringLeft);
-            // A held interaction's ring sits under the target's label (ui.spatial), where the action happens.
-            if (
-                ringSource == ProgressSource.Interactable
-                && TargetPrompt.TryRing(rig, out var atTarget, out var width)
-            )
-            {
-                PoseRing(atTarget, head.position, width);
-                RingAtTarget = true;
-            }
-            else if (hand != null)
-            {
-                // Above the hand and a little toward the eyes, clear of the held item; parked low in view while
-                // the hand is at the face (eating), where above the hand is right in front of the eyes.
-                var eye = head.position.N();
-                var onHand = HandWidgetPlace.AboveHand(hand.position.N(), eye, 0.08f, 0.03f);
-                var pos = HandWidgetPlace.ClearOfFace(
-                    onHand,
-                    hand.position.N(),
-                    eye,
-                    head.rotation.N(),
-                    HandWidgetPlace.RingParked,
-                    ringLeft
-                );
-                PoseRing(pos.U(), head.position, cfg.RingSize.Value);
-            }
-        }
         if (feed.Active)
         {
             var feedAt = cfg.Feed.Value;
@@ -191,7 +180,7 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
             var hand = rig.Hand(left);
             if (hand != null)
             {
-                // Higher than the ring and to the outside, so both can show at once.
+                // Above the hand and to the outside, clear of what it holds.
                 var side = Vector3.Cross(Vector3.up, hand.position - head.position).normalized;
                 var pos = hand.position + Vector3.up * 0.14f + side * (left ? -0.04f : 0.04f);
                 pos = HandWidgetPlace
@@ -209,49 +198,45 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         }
     }
 
-    /// <summary>Faces the ring toward the eye and scales it to <paramref name="widthMeters"/> wide.</summary>
-    private void PoseRing(Vector3 position, Vector3 eye, float widthMeters)
-    {
-        var item = ring.Item(0);
-        var to = position - eye;
-        if (item == null || to.sqrMagnitude < 1e-6f)
-            return;
-        // Layout containers can report zero width before their first row arrives.
-        var pixels = item.rect.width >= 8f ? item.rect.width : 200f;
-        // Up is world up here, while the target label above takes the head's roll (SpatialRuntime.FaceEye with
-        // head.up), and TargetPrompt.TryRing hangs the ring along the label's up. With the head rolled the round ring
-        // turns about its own centre and still clears the text; vr.125 reads its top along the label's up with an
-        // unrolled scripted head.
-        ring.Pose(position, Quaternion.LookRotation(to, Vector3.up), widthMeters / pixels);
-    }
+    /// <summary>Holds show their progress as the bar of a plate, not as the game's ring on the HUD
+    /// (<c>UI.Hand.ProgressRing</c>).</summary>
+    internal static bool BarInPlate => HandWidgetsFeature.Settings?.Ring.Value != RingPlacement.Hud;
 
-    /// <summary>Same priority as A/UI_UseItemProgress.cs:31 <c>UpdateFillAmount</c>.</summary>
-    private static ProgressSource ReadProgress(out float progress)
+    /// <summary>The hold that fills now and how far, or false; the same priority as A/UI_UseItemProgress.cs:31
+    /// <c>UpdateFillAmount</c>.</summary>
+    internal static bool Progress(out ProgressSource source, out float fraction)
     {
-        progress = 0f;
+        source = ProgressSource.None;
+        fraction = 0f;
         var c = Character.localCharacter;
         if (c == null)
-            return ProgressSource.None;
-        var spike = c.refs.items.climbingSpikeCastProgress;
+            return false;
+        float spike = c.refs.items.climbingSpikeCastProgress;
+        var item = c.data.currentItem;
+        var interaction = Interaction.instance;
         if (spike > 0f)
         {
-            progress = spike;
-            return ProgressSource.ClimbingSpike;
+            source = ProgressSource.ClimbingSpike;
+            fraction = spike;
         }
-        var item = c.data.currentItem;
-        if (item != null && item.shouldShowCastProgress)
+        else if (item != null && item.shouldShowCastProgress)
         {
-            progress = item.progress;
-            return progress > 0f ? ProgressSource.Item : ProgressSource.None;
+            if (item.progress > 0f)
+            {
+                source = ProgressSource.Item;
+                fraction = item.progress;
+            }
         }
-        var interaction = Interaction.instance;
-        if (interaction == null || interaction.currentHeldInteractible == null)
-            return ProgressSource.None;
-        var held = interaction.constantInteractableProgress;
-        if (!(held > 0f))
-            return ProgressSource.None;
-        progress = held;
-        return ProgressSource.Interactable;
+        else if (
+            interaction != null
+            && interaction.currentHeldInteractible != null
+            && interaction.constantInteractableProgress > 0f
+        )
+        {
+            source = ProgressSource.Interactable;
+            fraction = interaction.constantInteractableProgress;
+        }
+        return source != ProgressSource.None;
     }
 
     private void Haptics(ProgressPulse pulse, bool on)
@@ -276,15 +261,9 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
 
     public static int StepsYielded { get; private set; }
 
-    /// <summary>Where the game's hold ring shows this frame, for the self-test: -1 nowhere, 0 over the left hand,
-    /// 1 over the right, 2 on the HUD (<c>HandWidgets.Ring</c> not on a hand).</summary>
+    /// <summary>For the self-test: the hand whose hold fills this frame, 0 left, 1 right, while the ring is unseen behind
+    /// a plate's bar; 2 while the ring is on the HUD, -1 when nothing fills.</summary>
     public static int RingHand { get; private set; } = -1;
-
-    /// <summary>For the self-test: the last pose put the ring under the hovered target's label, not over a hand.</summary>
-    public static bool RingAtTarget { get; private set; }
-
-    /// <summary>For the self-test: the game's ring widget as posed in the world, or null while it is on the HUD.</summary>
-    public static RectTransform RingRect { get; private set; }
 
     /// <summary>One HUD widget re-parented into a box that is posed in the world each frame.</summary>
     private sealed class MovedWidget

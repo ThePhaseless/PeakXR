@@ -1,5 +1,6 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.UI.Affordances;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
@@ -14,7 +15,7 @@ namespace PeakXR.UI.Spatial;
 [DefaultExecutionOrder(31200)]
 internal sealed class SpatialRuntime : MonoBehaviour
 {
-    /// <summary>Never smaller than this per canvas pixel: TargetPrompt's 45 px prompt text stays about 2 degrees em
+    /// <summary>Never smaller than this per canvas pixel: a hint plate's 45 px title stays about 2 degrees em
     /// (<c>ReadableText.PromptDegrees</c>), and 30 px text about 1.35 degrees.</summary>
     internal const float MinDegreesPerPixel = 0.045f;
 
@@ -25,8 +26,16 @@ internal sealed class SpatialRuntime : MonoBehaviour
     /// <summary><c>UI.TextScale</c> as applied (<see cref="ReadableText.Scale"/>), for sizes set in degrees.</summary>
     public static float TextScale { get; private set; } = 1f;
 
+    /// <summary>The plate at the target stands in for the game's interact prompts, and for its hold ring while an
+    /// interaction or a piton is held. False puts them all back on the HUD.</summary>
+    public static bool TargetPlates { get; private set; }
+
+    /// <summary>The plate over the held item stands in for the game's item prompts and throw bar, and for its hold ring
+    /// while the item is used. False puts them all back on the HUD.</summary>
+    public static bool HeldPlates { get; private set; }
+
     private readonly TargetPrompt target = new();
-    private readonly ButtonLabels labels = new();
+    private readonly HeldHints held = new();
     private readonly WorldBanners banners = new();
     private readonly HeldGauges gauges = new();
     private readonly SpectateView spectate = new();
@@ -40,7 +49,7 @@ internal sealed class SpatialRuntime : MonoBehaviour
     private bool ready,
         wantGlow,
         wantTarget,
-        wantLabels,
+        wantHeld,
         wantBanners,
         wantGauges,
         wantSpectate,
@@ -76,7 +85,7 @@ internal sealed class SpatialRuntime : MonoBehaviour
         {
             // The old HUD died with its scene, and every moved part with it.
             target.Forget();
-            labels.Forget();
+            held.Forget();
             banners.Forget();
             gauges.Forget();
             spectate.Forget();
@@ -98,8 +107,10 @@ internal sealed class SpatialRuntime : MonoBehaviour
         var spec = MainCameraMovement.specCharacter;
 
         wantGlow = ready && VRSession.Active && c != null;
-        wantTarget = ready && cfg.TargetPrompt.Value && c != null;
-        wantLabels = ready && cfg.ButtonLabels.Value && observingSelf;
+        wantTarget = ready && cfg.TargetPrompt.Value && c != null && Affordance.Enabled;
+        TargetPlates = wantTarget;
+        wantHeld = ready && cfg.HeldHints.Value && observingSelf && Affordance.Enabled;
+        HeldPlates = wantHeld;
         wantBanners = ready && cfg.WorldBanners.Value;
         wantGauges = ready && cfg.HeldItemGauges.Value && observingSelf;
         // Your own body too (solo, or the last one standing): its "spectating YOURSELF" label goes on it. Only while
@@ -121,8 +132,8 @@ internal sealed class SpatialRuntime : MonoBehaviour
             glow.Release();
         if (!wantTarget)
             target.Release();
-        if (!wantLabels)
-            labels.Release();
+        if (!wantHeld)
+            held.Release();
         if (!wantBanners)
             banners.Release();
         if (!wantGauges)
@@ -164,8 +175,8 @@ internal sealed class SpatialRuntime : MonoBehaviour
             glow.Tick();
         if (wantTarget)
             target.Tick(gui, hudRoot, rig);
-        if (wantLabels)
-            labels.Tick(gui, hudRoot, rig, dt);
+        if (wantHeld)
+            held.Tick(gui, hudRoot, rig, dt);
         if (wantBanners)
             banners.Tick(gui, hudRoot, rig);
         if (wantGauges)
@@ -186,9 +197,9 @@ internal sealed class SpatialRuntime : MonoBehaviour
         if (rig == null || rig.Head == null)
             return;
         if (wantTarget)
-            target.Pose(rig);
-        if (wantLabels)
-            labels.Pose(rig, 0f); // emphasis steps once a frame, in Tick
+            target.Pose(gui, rig);
+        if (wantHeld)
+            held.Pose(rig);
         if (wantGauges)
             gauges.Pose(rig);
         if (wantSpectate)
@@ -201,9 +212,11 @@ internal sealed class SpatialRuntime : MonoBehaviour
 
     private void ReleaseAll()
     {
+        TargetPlates = false;
+        HeldPlates = false;
         glow.Release();
         target.Release();
-        labels.Release();
+        held.Release();
         banners.Release();
         gauges.Release();
         spectate.Release();

@@ -12,11 +12,12 @@ internal sealed partial class SelfTestRunner
     const float GripShotHold = 12f;
 
     /// <summary>
-    /// The torch in the right hand, the free left hand 0.20 m from its <c>Hand_L</c> grip on the side it rests on,
+    /// The ChainShooter in the right hand, the free left hand 0.20 m from its second-grip line's middle on the side it rests on,
     /// the eyes on the grip, with the player's own hint settings: first in the natural hold (ground behind), then
     /// held up before the face (sky behind). Each pose logs <c>vr.14d shot &lt;where&gt; &lt;pose&gt;</c> and holds
     /// <see cref="GripShotHold"/> s, then takes its own eye shot. It judges nothing: it uses only what every build
-    /// has, so the same step runs on a build before the change.
+    /// has, so the same step runs on a build before the change. A launcher, because only an item that is aimed or needs
+    /// both hands asks for the second one.
     /// </summary>
     IEnumerator GripRingShotsStep(string id, string where)
     {
@@ -26,13 +27,13 @@ internal sealed partial class SelfTestRunner
                 $"runs only when chosen by name ({SelfTestFeature.OnlyFlag} ...,{id}): pictures for a comparison, it judges nothing";
             yield break;
         }
-        var torch = FindItem(SandboxActions.Items, "Torch");
-        if (torch == null)
+        var launcher = FindItem(SandboxActions.Items, "ChainShooter");
+        if (launcher == null)
         {
-            stepSkip = "no Torch item";
+            stepSkip = "no ChainShooter item";
             yield break;
         }
-        yield return GiveAndHold(torch);
+        yield return GiveAndHold(launcher);
         if (!stepOk)
             yield break;
         LocalHold.ItemInLeftHand = false;
@@ -40,9 +41,9 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.8f);
         var info = new ItemHoldInfo();
         var held = HeldItem();
-        if (held == null || !info.Bind(held) || !info.SecondGrip(false, out _))
+        if (held == null || !info.Bind(held) || !info.SecondLineWorld(false, out _, out _))
         {
-            Fail("the torch has no second grip");
+            Fail("the ChainShooter has no second-grip line");
             yield break;
         }
         var rig = VRRig.Instance;
@@ -51,8 +52,8 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(false, 1f, 0.1f);
         Vector3 Grip()
         {
-            info.SecondGrip(false, out var g);
-            return g;
+            info.SecondLineWorld(false, out var a, out var b);
+            return (a + b) * 0.5f;
         }
         Vector3 Near()
         {
@@ -69,7 +70,7 @@ internal sealed partial class SelfTestRunner
             Plugin.Log.LogInfo($"[selftest] vr.14d shot {where} {pose}");
             yield return Wait(GripShotHold);
             note += F(
-                $"{pose}: hand {Vector3.Distance(rig.Hand(true).position, Grip()):0.00} m from Hand_L; "
+                $"{pose}: hand {Vector3.Distance(rig.Hand(true).position, Grip()):0.00} m from the grip line's middle; "
             );
             yield return ShotAt($"vr-14d-{where}-{pose}", Grip());
         }

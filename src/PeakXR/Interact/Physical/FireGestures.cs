@@ -34,11 +34,11 @@ internal static class FireGestures
     /// <summary>Light zone over an unlit campfire's base: its log pile plus a reach margin. A torch held at full
     /// reach from a body stopped by the fire ring got its flame to 0.47-0.49 m out, 0.24 m up (vr11); the old
     /// 0.35 m zone sat at the edge of what an arm can reach.</summary>
-    private const float CampfireLightRadius = 0.6f;
+    internal const float CampfireLightRadius = 0.6f;
     private const float CampfireLightMinUp = -0.1f;
     private const float CampfireLightMaxUp = 0.6f;
 
-    /// <summary>A flame this far outside the light zone gets the "closer" cue showing where the zone starts.</summary>
+    /// <summary>A held light brought closer within this of the light zone is told what it would do there.</summary>
     private const float LightHintRange = 0.4f;
 
     private const float TouchEnter = 0.12f;
@@ -85,6 +85,11 @@ internal static class FireGestures
     // becomes the target.
     private static bool touchContacted;
     private static IInteractible refusedTouch;
+
+    private static readonly ApproachHint Approach = new();
+    private static IInteractible approachTarget;
+    private static bool approachLit;
+    private static string approachText;
     private static Campfire farFire;
 
     private static Campfire flameFire;
@@ -120,6 +125,7 @@ internal static class FireGestures
         Cook.Reset();
         CookRefused.Reset();
         Touch.Reset();
+        Approach.Reset();
         cookFire = null;
         touchTarget = null;
         refusedTouch = null;
@@ -189,13 +195,7 @@ internal static class FireGestures
             Cook.Reset();
             cookFire = fire;
         }
-        float distance = HeatZone.Distance(
-            point.N(),
-            ItemGestures.FireBase(fire).N(),
-            CookRadius,
-            CookMinUp,
-            CookMaxUp
-        );
+        float distance = CookDistance(point, fire);
         // Vanilla: a lit campfire takes interact only while the held item can be cooked (Campfire.cs:353-368).
         // Outside the column nothing plays: no cook has started, so a ramp there would mean nothing (audit R6).
         if (!Cook.Update(distance, dt) || !fire.IsInteractible(c))
@@ -211,11 +211,28 @@ internal static class FireGestures
             );
     }
 
+    private static float CookDistance(Vector3 point, Campfire fire) =>
+        HeatZone.Distance(
+            point.N(),
+            ItemGestures.FireBase(fire).N(),
+            CookRadius,
+            CookMinUp,
+            CookMaxUp
+        );
+
+    /// <summary>The point is in a campfire's cook column, lit or not, out to where a cook that began there still
+    /// holds.</summary>
+    internal static bool InCookColumn(Vector3 point)
+    {
+        var fire = ItemGestures.NearestCampfire(point, 2f, litOnly: false);
+        return fire != null && CookDistance(point, fire) <= Cook.Exit;
+    }
+
     /// <summary>
     /// Something held in the heat column that will not cook there (WS-W12): food over an unlit fire (NotLit) or a
     /// spent one (UsedUp), the fire red; anything else over a lit fire (CantUse, Campfire.cs:353-368), the item red.
     /// A held light is skipped: over an unlit fire it is the light gesture. Refused once the item has dwelt there,
-    /// then the red ring stays while it does.
+    /// then the red plate stays while it does.
     /// </summary>
     private static void RefuseCook(Item item, Vector3 point, bool cookable, float dt)
     {
@@ -227,32 +244,32 @@ internal static class FireGestures
             return;
         }
         var reason = CookCheck.Reason(cookable, fire.Lit, fire.state == Campfire.FireState.Spent);
-        float distance = HeatZone.Distance(
-            point.N(),
-            ItemGestures.FireBase(fire).N(),
-            CookRadius,
-            CookMinUp,
-            CookMaxUp
-        );
+        float distance = CookDistance(point, fire);
         bool was = CookRefused.Active;
         if (reason == DenyReason.None || !CookRefused.Update(distance, dt))
             return;
         bool left = ItemGestures.HoldLeft;
         var at = ItemGestures.FireBase(fire);
+        string text = reason == DenyReason.NotLit ? HintText.FireNotLit : null;
         if (!was)
-            Affordance.Deny(left, at, reason);
-        Affordance.Hover(left, at, reason);
+            Affordance.Deny(left, at, reason, default, null, text);
+        Affordance.Hover(left, at, reason, text: text, say: true);
     }
 
     private static void UpdateLight(Character c, ItemGesturesConfig cfg, float dt)
     {
         var item = ItemGestures.Held;
         if (ItemGestures.ItemChanged)
+        {
             BindFlame(item);
+            Approach.Reset();
+        }
         if (!cfg.LightWithFlame || item == null || !FlameLit(item))
         {
             if (cfg.LightWithFlame && item != null && flameKind != HeldLightKind.None)
                 WarnUnlit(c, item);
+            else
+                Approach.Reset();
             Touch.Reset();
             touchTarget = null;
             refusedTouch = null;
@@ -272,26 +289,10 @@ internal static class FireGestures
             touchContacted = true;
             Affordance.Contact(ItemGestures.HoldLeft);
         }
-        if (target is Campfire near && distance > TouchEnter && distance <= LightHintRange)
-            Affordance.Hover(
-                ItemGestures.HoldLeft,
-                flame,
-                DenyReason.OutOfReach,
-                DenyHint.Closer(
-                    HeatZone
-                        .Nearest(
-                            flame.N(),
-                            ItemGestures.FireBase(near).N(),
-                            CampfireLightRadius,
-                            CampfireLightMinUp,
-                            CampfireLightMaxUp
-                        )
-                        .U(),
-                    distance
-                )
-            );
         bool touching = target != null && Touch.Update(distance, dt);
         TraceLight(item, flame, target, distance, touching, lit: true);
+        // Once it touches, the game's own hold says the rest. A burning flame needs a hint only at a campfire.
+        HintApproach(touching ? null : target as Campfire, distance, lit: true);
         if (!touching)
             return;
         GestureRequests.Interact(target);
@@ -327,8 +328,7 @@ internal static class FireGestures
     }
 
     /// <summary>
-    /// An unlit torch, lantern, candle or flare held to something it would light: say so where the flame is, and show
-    /// what would work, the use trigger of the holding hand (a ring on that controller). Its own use lights it
+    /// An unlit torch, lantern, candle or flare brought to something it would light: its own use lights it first
     /// (Action_LightLantern, Lantern.cs:193); the touch alone never does.
     /// </summary>
     private static void WarnUnlit(Character c, Item item)
@@ -336,11 +336,38 @@ internal static class FireGestures
         var flame = flamePoint != null ? flamePoint.position : HeldItemPoints.Tip(item);
         var target = FindLightable(c, flame, out float distance);
         TraceLight(item, flame, target, distance, false, lit: false);
-        if (target == null || distance > LightHintRange)
+        HintApproach(target, distance, lit: false);
+    }
+
+    /// <summary>
+    /// A held light brought closer to what it would light says so there, in the game's own words (a campfire lists who is
+    /// missing); one at rest beside it stays silent (<see cref="ApproachHint"/>).
+    /// </summary>
+    private static void HintApproach(IInteractible target, float distance, bool lit)
+    {
+        if (!ReferenceEquals(target, approachTarget) || lit != approachLit)
+        {
+            Approach.Reset();
+            approachTarget = target;
+            approachLit = lit;
+        }
+        bool was = Approach.On;
+        // The hand's approach is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
+        if (
+            !Approach.Update(
+                distance,
+                target != null && distance <= LightHintRange,
+                Time.unscaledDeltaTime
+            )
+        )
             return;
-        var rig = VRRig.Instance;
-        var hand = rig != null ? rig.Hand(ItemGestures.HoldLeft) : null;
-        Affordance.Hover(ItemGestures.HoldLeft, flame, DenyReason.NotLit, DenyHint.On(hand));
+        if (!was)
+            approachText = HeldGestures.Coaching(
+                target.GetInteractionText(),
+                lit ? HintText.HoldFlame : HintText.LightFirst
+            );
+        var at = target.Center();
+        Affordance.Mark(ItemGestures.HoldLeft, at, DenyHint.At(at), approachText);
     }
 
     private static Item lightTraceItem;

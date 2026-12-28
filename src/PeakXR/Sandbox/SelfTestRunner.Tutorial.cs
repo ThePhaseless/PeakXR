@@ -6,10 +6,12 @@ using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Interact.Physical;
 using PeakXR.Render;
+using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
 using PeakXR.UI.Guide;
+using PeakXR.UI.HandWidgets;
 using PeakXR.UI.Settings;
 using PeakXR.UI.Spatial;
 using PeakXR.UI.World;
@@ -845,11 +847,11 @@ internal sealed partial class SelfTestRunner
     /// <c>CommsSteps</c>.</summary>
     IEnumerator PromptGlyphSteps()
     {
-        // Glyphs, names and the hold ring are drawn by the target prompt: run with it on, as a player has it.
+        // The plate at the target is the target prompt's: run with it on, as a player has it.
         // ui.spatial is VR-only: flat play never binds it, and every step here skips there (VRStepRuns).
         var prompt = SpatialFeature.Settings?.TargetPrompt;
         yield return WithOn("vr.121-prompt-glyphs", 31f, PromptGlyphStep(), prompt);
-        yield return WithOn("vr.125-hold-glyph", 46f, HoldGlyphStep(), prompt);
+        yield return WithOn("vr.125-hold-glyph", 90f, HoldGlyphStep(), prompt);
         yield return WithOn("vr.133-target-names", 31f, TargetNamesStep(false), prompt);
         yield return WithOn("vr.221-colorblind-names", 31f, TargetNamesStep(true), prompt);
         // #409: the grip's glow ticks without the prompt (GripGlow moved to SpatialRuntime), so this one turns it off.
@@ -860,20 +862,14 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
     }
 
-    /// <summary>The target prompt's label (PeakXR_TargetPrompt, the name group's parent) proved in the eye's pixels
-    /// (<see cref="DrawnOrRecordOnly"/>).</summary>
-    IEnumerator PromptDrawn(string tag)
-    {
-        var label = GUIManager.instance.interactName.transform.parent as RectTransform;
-        yield return DrawnOrRecordOnly(label, tag);
-    }
-
     /// <summary>
     /// vr.125: a hand on the lid of the nearest closed suitcase starts its held open (Luggage is an
-    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). The game's OPEN text shows (cue audit D10) and the hold
-    /// ring (the game's empty track) is drawn beside it; raising the lid halfway fills the game's own ring under the
-    /// label as far as its timer (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the
-    /// progress ramp.
+    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). Before the grip the plate reads the game's OPEN and
+    /// "[Grip] hold"; from the first held frame it reads OPEN over an empty bar. The hand then rises half the lift, which
+    /// lets the game's timer (<c>constantInteractableProgress</c>, Interaction.cs:57) run to 0.5: while it fills, the bar
+    /// follows it, the plate's outline is left alone and the hand feels the progress ramp. The same half-open hold with
+    /// <c>UI.TargetPrompt</c> off, and with ui.affordance out, has the game's own ring and prompt on the HUD
+    /// (<see cref="OpenOnHud"/>).
     /// </summary>
     IEnumerator HoldGlyphStep()
     {
@@ -884,109 +880,236 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no closed suitcase in the active segment";
             yield break;
         }
-        var interaction = Interaction.instance;
-        var verbText = GUIManager.instance.interactPromptText;
         bool left = VRInput.LeftHanded;
         var notes = new List<string>();
         var fails = new List<string>();
+        // Slow enough that the plate and its shot are read while the bar still fills: at the lift's cap "Lift" stands there.
+        float openWas = lug.timeToOpen;
+        bodyRestore += () =>
+        {
+            if (lug != null)
+                lug.timeToOpen = openWas;
+        };
+        lug.timeToOpen = Mathf.Max(openWas, 6f);
         yield return WarpFacing(lug.Center(), 0.8f);
         // Its prompt sits low in front of the feet: out of a level view.
         LookAtPoint(lug.Center());
         var top = LidPoint(lug);
         yield return MoveTo(left, () => top, 0.5f);
-        float mark = CueMark();
-        yield return GripTo(left, 1f, 0.1f);
-        yield return WaitFor(() => ReferenceEquals(interaction.currentHeldInteractible, lug), 2f);
-        if (!ReferenceEquals(interaction.currentHeldInteractible, lug))
-        {
-            Fail(
-                $"grip did not hold the suitcase: hovered {Label(interaction.currentHovered)}, held {Label(interaction.currentHeldInteractible)}"
-            );
-            yield break;
-        }
-        yield return WaitFor(() => TargetPrompt.Drawn(PromptVerb.Hold), 1f);
-        bool ring = TargetPrompt.Drawn(PromptVerb.Hold);
-        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
-        bool text =
-            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
-        // Read as the player does, looking at the suitcase they hold open.
-        string read = GlyphReadable(
-            "hold ring",
-            PromptVerb.Hold,
-            lug.Center() - VRRig.Instance.Head.position,
-            fails
-        );
-        notes.Add($"hold ring {ring}, OPEN text shown {text}, {read}");
-        if (!ring)
-            fails.Add("no hold ring while the suitcase's open is held");
-        if (!text)
-            fails.Add("the game's OPEN text is hidden");
-
-        // Half the lid's open time (Luggage timeToOpen, Luggage.cs:214); the lift gesture caps the timer at the
-        // height reached, so half the lift height.
-        float openTime = GameTiming.InteractSeconds(lug, c);
-        float until = Now + Mathf.Max(0.8f, 0.6f * openTime);
-        var at = Script(left).Position;
-        bool lift = Setting("Interaction", "LiftLidToOpen", true);
-        while (Now < until && !lug.IsOpen)
-        {
-            if (lift)
-                SetHand(left, at + Vector3.up * (LidGesture.LiftHeight * 0.5f));
-            yield return null;
-        }
-        // The game's own ring under the label (ui.hand) shows the progress; the ring beside OPEN is its empty track.
-        var gameRing = UI.HandWidgets.HandWidgetsRuntime.RingRect;
-        var gameProgress =
-            gameRing != null ? gameRing.GetComponentInChildren<UI_UseItemProgress>(true) : null;
-        float fill = gameProgress != null ? gameProgress.fill.fillAmount : -1f;
-        float progress = Mathf.Clamp01(interaction.constantInteractableProgress);
-        yield return PromptDrawn("vr-125-hold-glyph-eye");
-        yield return ShotAt("vr-125-hold-glyph", lug.Center());
-        notes.Add($"progress {progress:0.00}, ring filled {fill:0.00}");
-        notes.Add(PromptPartsSize(fails));
-        // The game's progress ring (ui.hand), as posed, sits under the label at the target, clear of the OPEN text,
-        // also looking down on it.
-        var rig = VRRig.Instance;
-        var ringRect = UI.HandWidgets.HandWidgetsRuntime.RingRect;
-        if (
-            UI.HandWidgets.HandWidgetsRuntime.RingAtTarget
-            && ringRect != null
-            && TargetPrompt.LabelFrame(rig, out var labelAt, out var labelUp, out var half)
-        )
-        {
-            var corners = new Vector3[4];
-            ringRect.GetWorldCorners(corners);
-            var ringTop = (corners[1] + corners[2]) * 0.5f;
-            float gap = Vector3.Dot(labelAt - ringTop, labelUp) - half;
-            notes.Add(F($"progress ring top {gap * 100f:0.0} cm under the label"));
-            if (gap < 0f)
-                fails.Add(
-                    F($"the progress ring overlaps the label's text by {-gap * 100f:0.0} cm")
-                );
-        }
-        else if (!lug.IsOpen)
+        string open = lug.GetInteractionText();
+        string before = $"{open}\n[Grip] hold";
+        yield return WaitFor(() => TargetPlate(out var up) && up.Text == before, 1f);
+        if (!TargetPlate(out var closed) || closed.Text != before)
             fails.Add(
-                F(
-                    $"the progress ring is not under the label while the open is held (at the target {UI.HandWidgets.HandWidgetsRuntime.RingAtTarget}, posed {ringRect != null})"
-                )
+                $"the closed case's plate reads '{closed.Text?.Replace('\n', '/') ?? "nothing"}', not '{open}/[Grip] hold'"
             );
-        if (progress > 0.05f && (fill <= 0f || Mathf.Abs(fill - progress) > 0.1f))
-            fails.Add("the ring does not follow the hold's progress");
+        var at = Script(left).Position;
+        float mark = CueMark();
+        yield return HoldCase(lug, left);
+        if (!stepOk)
+            yield break;
+
+        // Every frame of the hold, the first one too: the bar and no rows, never apart from the timer.
+        float first = -1f,
+            apart = 0f;
+        int read = 0,
+            onHand = 0,
+            inWindow = 0;
+        string wrong = null;
+        void Look()
+        {
+            if (!TargetPlate(out var view))
+            {
+                wrong ??= "no plate while the open is held";
+                return;
+            }
+            float timer = Interaction.instance.constantInteractableProgress;
+            read++;
+            if (first < 0f)
+                first = view.Bar;
+            if (view.Bar < 0f || view.HowDegrees > 0f || view.Text != open)
+                wrong ??=
+                    $"the held plate reads '{view.Text.Replace('\n', '/')}', bar {view.Bar:0.00}";
+            if (timer is < 0.1f or > 0.4f)
+                return;
+            inWindow++;
+            apart = Mathf.Max(apart, Mathf.Abs(view.Bar - timer));
+            if (HandWidgetsRuntime.RingHand == (left ? 0 : 1))
+                onHand++;
+        }
+        Look();
+        TargetPlate(out var start);
+        yield return LiftHalf(lug, left, at, 0.2f, Look);
+        float progress = Interaction.instance.constantInteractableProgress;
+        // The bar is still filling: the lift caps the timer at 0.5.
+        yield return TargetPlateDrawn("vr-125-hold-glyph-eye");
+        yield return ShotAt("vr-125-hold-glyph", lug.Center());
+        TargetPlate(out var end);
+        notes.Add(
+            F(
+                $"bar {first:0.00} on the first held frame, up to {apart:0.00} off the timer over {inWindow} of {read} frames, {end.Bar:0.00} at the end; plate built {end.Builds - start.Builds} more times"
+            )
+        );
+        notes.Add(PromptPartsSize(fails));
+        if (wrong != null)
+            fails.Add(wrong);
+        if (first > 0.1f)
+            fails.Add("the bar does not start empty");
+        if (inWindow == 0)
+            fails.Add(
+                F($"setup: no frame with the timer between 0.1 and 0.4 (now {progress:0.00})")
+            );
+        else if (apart > 0.1f)
+            fails.Add("the bar does not follow the hold's progress");
+        else if (onHand < inWindow)
+            fails.Add(
+                $"the hold was not the {(left ? "left" : "right")} hand's on {inWindow - onHand} frames (RingHand {HandWidgetsRuntime.RingHand})"
+            );
+        if (end.Builds != start.Builds)
+            fails.Add("the plate's outline was built again while the bar filled");
         yield return ExpectFeel(left, CueFeel.Progress, mark);
-        if (stepOk)
-            notes.Add(cueNote);
+        if (!stepOk)
+            yield break;
+        notes.Add(cueNote);
+
+        var prompt = SpatialFeature.Settings.TargetPrompt;
+        bool promptWas = prompt.Value;
+        bodyRestore += () =>
+        {
+            prompt.Value = promptWas;
+            Affordance.SelfTestOff = false;
+        };
+        prompt.Value = false;
+        yield return OpenOnHud("UI.TargetPrompt off", lug, left, at, open, fails, notes);
+        prompt.Value = promptWas;
+        if (!stepOk)
+            yield break;
+        Affordance.SelfTestOff = true;
+        yield return OpenOnHud("ui.affordance out", lug, left, at, open, fails, notes);
+        Affordance.SelfTestOff = false;
         yield return GripTo(left, 0f, 0.1f);
         if (stepOk)
             Conclude(fails, notes);
     }
 
+    /// <summary>Closes the grip on <paramref name="lug"/> and returns on the first frame its open is held.</summary>
+    IEnumerator HoldCase(Luggage lug, bool left)
+    {
+        var interaction = Interaction.instance;
+        Script(left).Grip = 1f;
+        yield return WaitFor(() => ReferenceEquals(interaction.currentHeldInteractible, lug), 2f);
+        if (!ReferenceEquals(interaction.currentHeldInteractible, lug))
+            Fail(
+                $"grip did not hold the suitcase: hovered {Label(interaction.currentHovered)}, held {Label(interaction.currentHeldInteractible)}"
+            );
+    }
+
+    /// <summary>Raises the hand half the lid's lift from <paramref name="at"/>, or just holds with the lift off, until the
+    /// open's progress reaches <paramref name="to"/>, with <paramref name="look"/> on every frame.</summary>
+    IEnumerator LiftHalf(Luggage lug, bool left, Vector3 at, float to, System.Action look)
+    {
+        // The case's own open time (Luggage timeToOpen, Luggage.cs:214).
+        float until = Now + 2f + GameTiming.InteractSeconds(lug, Character.localCharacter);
+        bool lift = Setting("Interaction", "LiftLidToOpen", true);
+        while (Now < until && Interaction.instance.constantInteractableProgress < to)
+        {
+            if (lift)
+                SetHand(left, at + Vector3.up * (LidGesture.LiftHeight * 0.5f));
+            yield return null;
+            look();
+        }
+    }
+
+    /// <summary>The game's widget is where the game has it: under the HUD canvas and in none of PeakXR's boxes.</summary>
+    static bool OnHud(GUIManager gui, Transform part)
+    {
+        for (var t = part; t != null; t = t.parent)
+        {
+            if (t == gui.hudCanvas.transform)
+                return true;
+            if (t.name.StartsWith("PeakXR_", System.StringComparison.Ordinal))
+                return false;
+        }
+        return false;
+    }
+
+    /// <summary>vr.125's hold again while no plate can draw: the game's own hold ring (<c>UI_UseItemProgress</c>) and its
+    /// OPEN text are back on the HUD, out of PeakXR's boxes, and the ring fills.</summary>
+    IEnumerator OpenOnHud(
+        string what,
+        Luggage lug,
+        bool left,
+        Vector3 at,
+        string open,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        yield return GripTo(left, 0f, 0.1f);
+        yield return MoveTrack(left, at, 0.3f);
+        yield return WaitFor(
+            () =>
+                !SpatialRuntime.TargetPlates
+                && !TargetPlate(out _)
+                && Interaction.instance.currentHeldInteractible == null,
+            1f
+        );
+        yield return HoldCase(lug, left);
+        if (!stepOk)
+            yield break;
+        var gui = GUIManager.instance;
+        var ring = gui.hudCanvas.GetComponentInChildren<UI_UseItemProgress>(true);
+        var words = gui.interactPromptText;
+        int filled = 0,
+            offHud = 0,
+            plates = 0;
+        float low = 1f,
+            high = 0f;
+        yield return LiftHalf(
+            lug,
+            left,
+            at,
+            0.35f,
+            () =>
+            {
+                if (TargetPlate(out _))
+                    plates++;
+                if (ring == null || !ring.fill.enabled)
+                    return;
+                filled++;
+                low = Mathf.Min(low, ring.fill.fillAmount);
+                high = Mathf.Max(high, ring.fill.fillAmount);
+                if (HandWidgetsRuntime.RingHand != 2 || !OnHud(gui, ring.transform))
+                    offHud++;
+            }
+        );
+        bool text = words.isActiveAndEnabled && OnHud(gui, words.transform) && Alpha(words) > 0.5f;
+        notes.Add(
+            F(
+                $"{what}: the game's ring filled {low:0.00} to {high:0.00} over {filled} frames, {offHud} of them off the HUD; '{words.text}' on the HUD {text}"
+            )
+        );
+        if (filled == 0)
+            fails.Add($"{what}: the game's hold ring never showed");
+        else if (high - low < 0.1f)
+            fails.Add($"{what}: the game's hold ring did not fill");
+        if (offHud > 0)
+            fails.Add(
+                $"{what}: the game's hold ring was not on the HUD (RingHand {HandWidgetsRuntime.RingHand}, under {Name(ring.transform.parent)})"
+            );
+        if (!text || words.text != open)
+            fails.Add($"{what}: the game's '{open}' is not on the HUD");
+        if (plates > 0)
+            fails.Add($"{what}: a plate still draws at the case");
+    }
+
     /// <summary>
     /// vr.121 (cue audit D10): an Apple on the head's interact ray (<c>Interaction.currentHovered</c>,
-    /// Interaction.cs:15) with <c>UI.TargetNames</c> off (the default) shows neither the PICKUP text (Item.cs:680,
-    /// GUIManager.cs:1075) nor its name: only the game's glow (<c>_Interactable</c> 1, Item.cs:1147). With names on,
-    /// the game's PICKUP text and the name show. No verb glyph is drawn either way. Then a web
-    /// (CharacterAfflictions.cs:803) shows the game's struggle prompt, with no glyph and one contact tick on each hand,
-    /// and no more ticks while the web stays.
+    /// Interaction.cs:15) with <c>UI.TargetNames</c> off has no plate, only the game's glow (<c>_Interactable</c> 1,
+    /// Item.cs:1147). With names on (the default) its plate reads its name and how to pick it up, and a hand that sweeps
+    /// past it in under <see cref="TargetPrompt.TakeSeconds"/> raises none. Then a web (CharacterAfflictions.cs:803) puts
+    /// the game's struggle text on a plate ahead under the gaze, not at a hand, with one contact tick on each hand and no
+    /// more ticks while the web stays.
     /// </summary>
     IEnumerator PromptGlyphStep()
     {
@@ -995,8 +1118,6 @@ internal sealed partial class SelfTestRunner
         var world = SpawnTestItem(AppleFragment, spot);
         if (world == null)
             yield break;
-        var gui = GUIManager.instance;
-        var verbText = gui.interactPromptText;
         var fails = new List<string>();
         var notes = new List<string>();
         var names = SpatialFeature.Settings.TargetNames;
@@ -1004,79 +1125,54 @@ internal sealed partial class SelfTestRunner
         // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
         names.Value = false;
         bodyRestore += () => names.Value = namesWas;
-        float until = Now + 5f;
-        while (Now < until && !ReferenceEquals(Interaction.instance.currentHovered, world))
-        {
-            HoldOnHeadRay(world, head);
-            yield return null;
-        }
+        yield return HoverOnHeadRay(world, head);
         if (!ReferenceEquals(Interaction.instance.currentHovered, world))
         {
             Fail("the Apple never became the hovered target");
             yield break;
         }
-        for (float t = Now + 0.4f; Now < t; )
-        {
-            HoldOnHeadRay(world, head);
-            yield return null;
-        }
-        bool hidden =
-            !verbText.gameObject.activeInHierarchy || verbText.canvasRenderer.GetAlpha() <= 0.001f;
-        bool named = NameShown(gui);
+        bool plate = TargetPlate(out _);
         float glow = Glow(world);
-        notes.Add($"names off: PICKUP text hidden {hidden}, name shown {named}, glow {glow:0.##}");
-        if (!hidden)
-            fails.Add("PICKUP text drawn for a plain pickup with UI.TargetNames off");
-        if (named)
-            fails.Add("the Apple's name shows with UI.TargetNames off");
+        notes.Add($"names off: plate {plate}, glow {glow:0.##}");
+        if (plate)
+            fails.Add("a plain pickup has a plate with UI.TargetNames off");
         if (glow < 0.5f)
             fails.Add("the hovered Apple does not glow (_Interactable 0)");
-        if (TargetPrompt.Drawn(PromptVerb.Grab))
-            fails.Add("a grab glyph is drawn");
         yield return ShotAt("vr-121-prompt-glyphs", world.Center());
 
         names.Value = true;
-        for (float t = Now + 0.3f; Now < t; )
-        {
-            HoldOnHeadRay(world, head);
-            yield return null;
-        }
-        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
-        bool text =
-            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
-        named = NameShown(gui);
-        notes.Add($"names on: PICKUP text shown {text}, name shown {named}");
-        if (!text)
-            fails.Add("the game's PICKUP text is hidden with UI.TargetNames on");
-        if (!named)
-            fails.Add("the Apple's name is gone with UI.TargetNames on");
+        yield return HoverOnHeadRay(world, head);
+        string want = PickupPlate(world);
+        string text = TargetPlate(out var shown) ? shown.Text : null;
+        notes.Add($"names on: plate '{text?.Replace('\n', '/') ?? "none"}'");
+        if (text != want)
+            fails.Add(
+                $"the Apple's plate does not read '{want.Replace('\n', '/')}' with UI.TargetNames on"
+            );
         else
-            // Here and not with names off, when the prompt draws nothing on purpose.
-            yield return PromptDrawn("vr-121-prompt-glyphs-eye");
-        if (TargetPrompt.Drawn(PromptVerb.Grab))
-            fails.Add("a grab glyph is drawn over the PICKUP text");
+            // Here and not with names off, when nothing is drawn on purpose.
+            yield return TargetPlateDrawn("vr-121-prompt-glyphs-eye");
+        yield return SweepPast(world, head, fails, notes);
+        world.gameObject.SetActive(false);
+        yield return WaitFor(() => !TargetPlate(out _), 1f);
         names.Value = namesWas;
 
         // Struggle: the game shows its prompt only for a web added from zero (CharacterAfflictions.cs:799-806).
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
         yield return Wait(0.2f);
-        var struggle = gui.strugglePrompt;
+        var struggle = GUIManager.instance.strugglePrompt;
         float mark = CueMark();
         if (!SandboxActions.AddStatus(CharacterAfflictions.STATUSTYPE.Web, 0.3f))
             fails.Add("the game refused a web: " + SandboxActions.LastMessage);
         else
         {
-            // The game fades it in from 0 (CharacterAfflictions.cs:803-805).
-            bool Up() =>
-                struggle != null && struggle.gameObject.activeInHierarchy && struggle.alpha > 0f;
-            yield return WaitFor(Up, 2f);
-            bool shown = Up();
-            bool glyph = TargetPrompt.Drawn(PromptVerb.Struggle);
-            notes.Add($"struggle prompt shown {shown}, glyph {glyph}");
-            if (!shown)
+            // The game fades it in from 0 (CharacterAfflictions.cs:803-805), and the plate with it.
+            bool Up() => struggle != null && struggle.gameObject.activeInHierarchy;
+            yield return WaitFor(() => TargetPlate(out var up) && up.Alpha > 0.9f, 2f);
+            if (!Up())
                 fails.Add("the game's struggle prompt never showed while webbed");
-            if (glyph)
-                fails.Add("a struggle glyph is drawn");
+            else
+                StrugglePlate(struggle, head, fails, notes);
             yield return ExpectFeel(true, CueFeel.Contact, mark);
             if (stepOk)
                 yield return ExpectFeel(false, CueFeel.Contact, mark);
@@ -1101,15 +1197,101 @@ internal sealed partial class SelfTestRunner
                     "a Contact tick within 1 s while the struggle prompt stayed up (the prompt ticking again, "
                         + "or any other Contact source on that hand)"
                 );
+            yield return Shot("vr-121-struggle");
             SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
         }
         Conclude(fails, notes);
     }
 
+    /// <summary>vr.121: the Apple low beside the body, off the head's ray, and the right hand on it for 0.1 s, then away.
+    /// Judged only when the game's hover of it was as short as that.</summary>
+    IEnumerator SweepPast(Item world, Transform head, List<string> fails, List<string> notes)
+    {
+        var side = Vector3.Cross(Vector3.up, Flat(head.forward)).normalized;
+        var low = head.position + Flat(head.forward) * 0.35f + side * 0.3f;
+        low.y = Character.localCharacter.Center.y;
+        HoldAt(world, low);
+        yield return WaitFor(
+            () =>
+                !TargetPlate(out _) && !ReferenceEquals(Interaction.instance.currentHovered, world),
+            2f
+        );
+        var rest = Script(false).Position;
+        float start = Now,
+            hoverFrom = -1f,
+            longest = 0f;
+        bool drawn = false;
+        while (Now < start + 1f)
+        {
+            SetHand(
+                false,
+                Now < start + 0.1f
+                    ? VRRig.Instance.Origin.InverseTransformPoint(world.Center())
+                    : rest
+            );
+            yield return null;
+            drawn |= TargetPlate(out _);
+            if (!ReferenceEquals(Interaction.instance.currentHovered, world))
+                hoverFrom = -1f;
+            else
+            {
+                if (hoverFrom < 0f)
+                    hoverFrom = Now;
+                longest = Mathf.Max(longest, Now - hoverFrom + Time.unscaledDeltaTime);
+            }
+        }
+        notes.Add(F($"hand swept past: hovered {longest:0.00} s, plate {drawn}"));
+        if (longest <= 0f || longest >= TargetPrompt.TakeSeconds)
+            fails.Add(
+                F(
+                    $"setup: the sweep hovered the Apple for {longest:0.00} s, not a moment under 0.3 s"
+                )
+            );
+        else if (drawn)
+            fails.Add("a hand that swept past the Apple raised its plate");
+    }
+
+    /// <summary>vr.121: the struggle's plate reads the game's own text, 1 m ahead and 20 degrees under the gaze.</summary>
+    static void StrugglePlate(
+        CanvasGroup struggle,
+        Transform head,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        var words = TargetPrompt.Words(struggle.gameObject);
+        var localized = words != null ? words.GetComponent<LocalizedText>() : null;
+        bool keyed = localized != null && localized.autoSet;
+        string want =
+            keyed ? LocalizedText.GetText(localized.index)
+            : words != null ? words.text
+            : "";
+        if (!TargetPlate(out var view))
+        {
+            fails.Add($"no plate for the struggle ('{want}')");
+            return;
+        }
+        var to = view.Centre - head.position;
+        float under = Vector3.Angle(head.forward, to) * (Vector3.Dot(to, head.up) < 0f ? 1f : -1f);
+        float distance = RealScale.Real(to.magnitude);
+        notes.Add(
+            F(
+                $"struggle plate '{view.Text}' (LocalizedText {(keyed ? localized.index : "none")}) {distance:0.00} m ahead, {under:0} deg under the gaze"
+            )
+        );
+        if (string.IsNullOrWhiteSpace(want) || view.Text != want)
+            fails.Add($"the struggle's plate does not read the game's '{want}'");
+        if (
+            Mathf.Abs(distance - TargetPrompt.StruggleDistance) > 0.1f
+            || Mathf.Abs(under + TargetPrompt.StruggleRaise) > 5f
+        )
+            fails.Add("the struggle's plate is not 1 m ahead, 20 deg under the gaze");
+    }
+
     /// <summary>
     /// vr.133: an Apple off the head's ray, low beside you, with an empty hand reaching it (no grip): it glows through
-    /// the game's highlight (<c>_Interactable</c> 1, Item.cs:1147) and, by default (<c>UI.TargetNames</c> off), no
-    /// name shows; the hand moved away turns the glow off (Item.HoverExit, :1155). With <c>UI.TargetNames</c> on, the
+    /// the game's highlight (<c>_Interactable</c> 1, Item.cs:1147) and, with <c>UI.TargetNames</c> off, no
+    /// plate shows; the hand moved away turns the glow off (Item.HoverExit, :1155). With <c>UI.TargetNames</c> on, the
     /// Apple on the head's ray shows its name.
     /// vr.221 (<paramref name="colourBlind"/>): with <c>UI.TargetNames</c> off and <c>UI.ColorBlindNames</c> On (as the
     /// game's colour-blind mode does with FollowGame), the Apple on the head's ray shows its name.
@@ -1124,7 +1306,6 @@ internal sealed partial class SelfTestRunner
         var world = SpawnTestItem(AppleFragment, spot);
         if (world == null)
             yield break;
-        var gui = GUIManager.instance;
         var names = SpatialFeature.Settings.TargetNames;
         bool namesWas = names.Value;
         var cb = SpatialFeature.Settings.ColorBlindNames;
@@ -1143,13 +1324,13 @@ internal sealed partial class SelfTestRunner
         if (colourBlind)
         {
             yield return HoverOnHeadRay(world, head);
-            bool cbShown = NameShown(gui);
+            bool cbShown = NameShown(world);
             notes.Add($"UI.TargetNames off, UI.ColorBlindNames On: name shown {cbShown}");
             if (!ReferenceEquals(Interaction.instance.currentHovered, world))
                 fails.Add("the Apple never became the hovered target");
             else if (!cbShown)
                 fails.Add("no name in colour-blind mode");
-            yield return PromptDrawn("vr-221-colorblind-names-eye");
+            yield return TargetPlateDrawn("vr-221-colorblind-names-eye");
             yield return ShotAt("vr-221-colorblind-names", world.Center());
             Conclude(fails, notes);
             yield break;
@@ -1161,7 +1342,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         float reached = Glow(world);
         bool headHover = ReferenceEquals(Interaction.instance.currentHovered, world);
-        bool named = headHover && NameShown(gui);
+        bool named = TargetPlate(out _);
         notes.Add(
             $"glow {before:0.##} before, {reached:0.##} at the hand (head hover {headHover}), name shown {named}"
         );
@@ -1179,14 +1360,14 @@ internal sealed partial class SelfTestRunner
 
         names.Value = true;
         yield return HoverOnHeadRay(world, head);
-        bool shown = NameShown(gui);
+        bool shown = NameShown(world);
         notes.Add($"UI.TargetNames on: name shown {shown}");
         if (!ReferenceEquals(Interaction.instance.currentHovered, world))
             fails.Add("the Apple never became the hovered target");
         else if (!shown)
             fails.Add("no name with UI.TargetNames on");
         else
-            yield return PromptDrawn("vr-133-target-names-eye");
+            yield return TargetPlateDrawn("vr-133-target-names-eye");
         Conclude(fails, notes);
     }
 
@@ -1305,7 +1486,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Holds <paramref name="world"/> on the head's ray until it is the hovered target (5 s at most), then
-    /// 0.4 s more for the prompt to settle.</summary>
+    /// 0.6 s more for its plate: the wait before a pickup's (<see cref="TargetPrompt.TakeSeconds"/>) and the fade.</summary>
     static IEnumerator HoverOnHeadRay(Item world, Transform head)
     {
         float until = Now + 5f;
@@ -1314,40 +1495,15 @@ internal sealed partial class SelfTestRunner
             HoldOnHeadRay(world, head);
             yield return null;
         }
-        for (float t = Now + 0.4f; Now < t; )
+        for (float t = Now + 0.6f; Now < t; )
         {
             HoldOnHeadRay(world, head);
             yield return null;
         }
     }
 
-    /// <summary>
-    /// vr.125: the ring for <paramref name="verb"/> is drawn where a player looking along
-    /// <paramref name="gaze"/> can make it out (<see cref="Readable(string, Vector3, Vector3, float, float, Vector3, List{string})"/>):
-    /// its image's larger world side as its size, its drawn opacity. <c>Drawn</c> alone passes a ring posed
-    /// off-screen or at zero size.
-    /// </summary>
-    static string GlyphReadable(string what, PromptVerb verb, Vector3 gaze, List<string> fails)
-    {
-        var root = TargetPrompt.DrawnRoot(verb);
-        if (root == null)
-        {
-            fails.Add(what + " not drawn");
-            return what + " not drawn";
-        }
-        var img = root.GetComponent<UnityEngine.UI.Image>();
-        var corners = new Vector3[4];
-        img.rectTransform.GetWorldCorners(corners);
-        float size = Mathf.Max(
-            Vector3.Distance(corners[0], corners[3]),
-            Vector3.Distance(corners[0], corners[1])
-        );
-        return Readable(what, root.position, root.forward, size, Alpha(img), gaze, fails);
-    }
-
-    /// <summary>The target name is drawn: the game shows it (GUIManager.cs:1076) and ui.spatial has not hidden it.</summary>
-    static bool NameShown(GUIManager gui) =>
-        gui.interactName.activeInHierarchy && !TargetPrompt.NameHidden;
+    /// <summary>The target's plate is drawn and names <paramref name="item"/>.</summary>
+    static bool NameShown(Item item) => TargetPlate(out var view) && view.Text == PickupPlate(item);
 
     static readonly MaterialPropertyBlock glowBlock = new();
 

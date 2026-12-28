@@ -150,7 +150,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
 
         // Negative: the pose in the same place with a thumb long off the buttons, a reach that stopped (#146). No
-        // emote, but the "touch and lift thumb" coach ring once the pose is held past its dwell. The extra 0.3 s
+        // emote, but the "touch and lift your thumb" plate once the pose is held past its dwell. The extra 0.3 s
         // covers the pose onset after Fist() and stays inside the coach's 2 s.
         yield return MoveTrack(hand, Out(hand), 0.3f);
         Script(hand).StickTouch = false;
@@ -160,9 +160,7 @@ internal sealed partial class SelfTestRunner
         float holdEnd = Time.unscaledTime + EmoteGestures.ThumbFarDwell + 0.6f;
         while (Time.unscaledTime < holdEnd)
         {
-            coached |=
-                AffordanceRuntime.HoverDrawn(hand, out var coachReason)
-                && coachReason == DenyReason.Coach;
+            coached |= CoachPlate(hand, out var plate) && plate.Text == HintText.ThumbsUp;
             yield return null;
         }
         Script(hand).Grip = 0f;
@@ -179,7 +177,7 @@ internal sealed partial class SelfTestRunner
         }
         if (coachChecked && !coached)
         {
-            Fail("a fist with a thumb long off got no coach mark");
+            Fail("a fist with a thumb long off got no 'Thumbs up' plate");
             yield break;
         }
         yield return Wait(0.3f);

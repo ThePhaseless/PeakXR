@@ -217,8 +217,10 @@ public class SettingCatalogTests
     {
         // 256 rows, checked by script against the config the base build writes (plan A1), plus
         // Camera.CalibrateHeightOnStart from feat/height-calib and Inventory.SlotDistance (#462) and
-        // Inventory.BackpackSlot (#464), less Social.ReachOutStretch (#451).
-        Assert.Equal(258, SettingCatalog.Rows.Count);
+        // Inventory.BackpackSlot (#464), less Social.ReachOutStretch (#451),
+        // UI.FirstTimeRefusalLabels (a refusal always says why) and UI.Hand.ProgressRingSize (a hold's progress is a
+        // plate's bar).
+        Assert.Equal(256, SettingCatalog.Rows.Count);
     }
 
     [Fact]

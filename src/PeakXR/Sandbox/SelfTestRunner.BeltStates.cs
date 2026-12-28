@@ -85,7 +85,7 @@ internal sealed partial class SelfTestRunner
             Destroy(groundMaterial);
         });
         slot.Value = true;
-        // A drawn item's hints and their see-through controller cross the cells whose colour is measured.
+        // A drawn item's plate crosses the cells whose colour is measured.
         labels.Value = false;
         MakeGroundSheets();
         beltStateNotes.Clear();

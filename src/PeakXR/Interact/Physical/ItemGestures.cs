@@ -240,11 +240,13 @@ internal static class ItemGestures
             || !Social.SocialHands.FeedSqueezeOnly(c, item, BestCharacter(interaction).character)
         )
             return;
+        // The lethal one is only felt, so the text is the petrify refusal's.
         Affordance.DenyAtHand(
             !left,
             Social.SocialHands.KillsWhenFed(item) ? DenyReason.CantUse : DenyReason.WouldPetrify,
             default,
-            item
+            item,
+            HintText.FeedHoldOut
         );
         input.useSecondaryWasPressed = input.useSecondaryIsPressed = false;
         if (feedRunning)

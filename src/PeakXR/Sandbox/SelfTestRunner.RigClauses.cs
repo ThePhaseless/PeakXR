@@ -7,7 +7,6 @@ using PeakXR.Interact.Lights;
 using PeakXR.Interact.Physical;
 using PeakXR.Inventory;
 using PeakXR.Rig;
-using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.VR;
 using PeakXR.XR;
@@ -513,7 +512,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// #324: a holding hand at the edge of its lit slot, <see cref="HandShake"/> either way across where a release starts
-    /// to count, for 2 s: the slot keeps it, its cue stays up and no tick repeats. Null, or why it failed.
+    /// to count, for 2 s: the slot keeps it, its cell stays lit and no tick repeats. Null, or why it failed.
     /// </summary>
     IEnumerator ShakeAtSlotEdge(bool left, int slot)
     {
@@ -525,7 +524,7 @@ internal sealed partial class SelfTestRunner
         Vector3 At(float off) => inv.Anchor(slot) + outward * (edge + off);
         float Over() => Vector3.Distance(VRInput.Hand(left).Position, inv.Anchor(slot)) - edge;
         // Well clear of the slot it was just drawn from first: a draw's own grip stows only after that (and ticks). Then
-        // just inside its edge, at rest there until the cue says what a release does.
+        // just inside its edge, at rest there until the cell lights.
         yield return MoveTrack(left, At(0.15f), 0.4f);
         yield return MoveTrack(left, At(-0.006f), 0.3f);
         for (float start = Now; Now - start < SelfUseDwell.BodyDwell + 0.4f; )
@@ -533,18 +532,16 @@ internal sealed partial class SelfTestRunner
             SetHand(left, At(-0.006f));
             yield return null;
         }
-        bool cue = AffordanceDrawn(left);
-        if (inv.HeldSlot(c, left) != slot || !cue)
+        if (inv.HeldSlot(c, left) != slot || !inv.Hovered(slot))
         {
             Fail(
-                $"setup: resting just inside slot {slot}'s edge, the release answers at slot {inv.HeldSlot(c, left)} and the cue shows {cue}"
+                $"setup: resting just inside slot {slot}'s edge, the release answers at slot {inv.HeldSlot(c, left)} and the cell is lit {inv.Hovered(slot)}"
             );
             yield break;
         }
         int ticks = inv.StowTicks,
             crossed = 0,
             lost = 0,
-            dark = 0,
             frames = 0;
         bool outside = false;
         float cast = 0f;
@@ -557,20 +554,17 @@ internal sealed partial class SelfTestRunner
                 crossed++;
             outside = over;
             lost += inv.HeldSlot(c, left) == slot && inv.Hovered(slot) ? 0 : 1;
-            dark += AffordanceDrawn(left) ? 0 : 1;
             cast = Mathf.Max(cast, HeldItem() != null ? HeldItem().castProgress : 0f);
         }
         ticks = inv.StowTicks - ticks;
         slotEdgeNote = F(
-            $"a hand shaking on slot {slot}'s edge crossed it {crossed} times in {frames} frames: slot lost on {lost}, cue dark on {dark}, {ticks} more stow ticks, cast {cast:0.00}"
+            $"a hand shaking on slot {slot}'s edge crossed it {crossed} times in {frames} frames: slot lost or dark on {lost}, {ticks} more stow ticks, cast {cast:0.00}"
         );
         if (crossed < 6)
             Fail("setup: the shake barely crossed the edge: " + slotEdgeNote);
-        else if (lost > 0 || dark > 0 || ticks > 0 || cast > 0f)
+        else if (lost > 0 || ticks > 0 || cast > 0f)
             Fail("the lit slot flickers at its edge: " + slotEdgeNote);
     }
 
     string slotEdgeNote = "";
-
-    static bool AffordanceDrawn(bool left) => AffordanceRuntime.HoverDrawn(left, out _);
 }

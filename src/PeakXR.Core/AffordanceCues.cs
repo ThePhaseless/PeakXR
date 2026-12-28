@@ -396,14 +396,12 @@ public static class CueLayout
     /// <summary>The self-test's floor for a denial cue's angular diameter, times <see cref="MarkSize.FarShare"/>.</summary>
     public const float MinDegrees = 3.5f;
 
-    /// <summary>The self-test's limit for how far off the action's direction the cue may sit, in degrees.</summary>
-    public const float MaxOffDegrees = 25f;
+    /// <summary>The self-test's limit for how far off the action's direction the cue may sit, in degrees. A plate stands
+    /// over the whole held item, whose middle is itself off the hand.</summary>
+    public const float MaxOffDegrees = 35f;
 
-    /// <summary>Height of a hand cue above the wrist: clear of the hand model and most held items.</summary>
+    /// <summary>Radius a cue about an empty hand keeps clear around the wrist: the hand model.</summary>
     public const float AboveHand = 0.1f;
-
-    /// <summary>Nearest a cue sits to the eye: a comfortable focus distance.</summary>
-    public const float MinEyeDistance = 0.35f;
 
     /// <summary>Farthest a cue sounds from the ears, metres. The game's sources fade as 1/distance from 1 m (the
     /// SoundPlayer prefab's logarithmic rolloff) and play nothing past the cue's 25 m range (SFX_Player.cs:97).</summary>
@@ -416,29 +414,6 @@ public static class CueLayout
         var to = spot - ears;
         float d = to.Length();
         return d > MaxSoundDistance ? ears + to * (MaxSoundDistance / d) : spot;
-    }
-
-    /// <summary>Where a cue about the hand goes: above it, a little toward the eye, never closer than
-    /// <see cref="MinEyeDistance"/>.</summary>
-    public static Vector3 HandAnchor(Vector3 hand, Vector3 eye)
-    {
-        var p = hand + Vector3.UnitY * AboveHand;
-        var toEye = eye - p;
-        float d = toEye.Length();
-        if (d > 1e-4f)
-            p += toEye / d * MathF.Min(0.04f, d * 0.25f);
-        var fromEye = p - eye;
-        if (fromEye.Length() < MinEyeDistance)
-        {
-            // A hand at the face: keep the height, push out level, on the hand's side (straight ahead if none).
-            float dy = fromEye.Y;
-            var flat = new Vector3(hand.X - eye.X, 0f, hand.Z - eye.Z);
-            float len = flat.Length();
-            flat = len > 1e-3f ? flat / len : Vector3.UnitZ;
-            float h = MathF.Sqrt(MathF.Max(0f, MinEyeDistance * MinEyeDistance - dy * dy));
-            p = new Vector3(eye.X, p.Y, eye.Z) + flat * h;
-        }
-        return p;
     }
 
     /// <summary>Angular diameter in degrees of a ring of <paramref name="radius"/> at <paramref name="distance"/>.</summary>
@@ -471,23 +446,15 @@ public static class CueLayout
 }
 
 /// <summary>
-/// The in-view copy of a refusal ring whose real spot is out of sight (a hand overhead on a rope, a socket beside
-/// you, something behind): the same ring and glyph at the edge of a comfortable view cone, in the direction of the
-/// real spot, at a comfortable depth, with a pointer toward it. The real ring stays, so turning toward it shows the
-/// original. Hysteresis keeps it from flickering at the boundary.
+/// Where a refusal or notice goes whose real spot is out of sight (a hand overhead on a rope, a socket beside you,
+/// something behind): the edge of a comfortable view cone, in the direction of the real spot, with its pointer toward it.
 /// </summary>
 public static class CueEdge
 {
     /// <summary>Half-angle of the comfortable view cone, degrees from the head's forward.</summary>
     public const float HalfAngle = 45f;
 
-    /// <summary>Degrees back inside the cone before the edge copy goes again.</summary>
-    public const float Hysteresis = 6f;
-
-    /// <summary>Distance of the edge copy from the eye, metres.</summary>
-    public const float Depth = 1f;
-
-    /// <summary>Clearance between the edge copy and the cone, degrees.</summary>
+    /// <summary>Clearance between the cue and the cone, degrees.</summary>
     private const float Inset = 2f;
 
     /// <summary>Clearance from the display's own half field, degrees.</summary>
@@ -498,18 +465,13 @@ public static class CueEdge
     public static float ConeHalf(float fovDegrees) =>
         fovDegrees > 1f ? MathF.Min(HalfAngle, fovDegrees * 0.5f - FieldMargin) : HalfAngle;
 
-    /// <summary>Where on the cone the edge copy's centre sits, so a ring of <paramref name="ringDegrees"/> lies wholly
-    /// inside it.</summary>
-    public static float EdgeDegrees(float coneHalf, float ringDegrees) =>
-        MathF.Max(0f, coneHalf - ringDegrees * 0.5f - Inset);
-
-    /// <summary>The edge copy shows for a real spot <paramref name="offDegrees"/> off the view: past the cone to
-    /// appear, back inside by <see cref="Hysteresis"/> to go.</summary>
-    public static bool Needed(float offDegrees, float coneHalf, bool wasShown) =>
-        wasShown ? offDegrees > coneHalf - Hysteresis : offDegrees > coneHalf;
+    /// <summary>How far off the view the centre of a cue <paramref name="sizeDegrees"/> across may stand and still lie
+    /// wholly inside the cone.</summary>
+    public static float EdgeDegrees(float coneHalf, float sizeDegrees) =>
+        MathF.Max(0f, coneHalf - sizeDegrees * 0.5f - Inset);
 
     /// <summary>
-    /// The edge copy's centre: <paramref name="edgeDegrees"/> from <paramref name="forward"/> toward
+    /// The cue's centre: <paramref name="edgeDegrees"/> from <paramref name="forward"/> toward
     /// <paramref name="target"/>, <paramref name="depth"/> from the eye. <paramref name="outward"/> is the unit
     /// direction on the view, from the centre toward the real spot (the pointer's direction). A spot straight behind
     /// points down (toward the body), the least surprising side.
@@ -535,44 +497,6 @@ public static class CueEdge
         outward = Vector3.Normalize(side);
         float a = edgeDegrees * UnityQuat.Deg2Rad;
         return eye + (f * MathF.Cos(a) + outward * MathF.Sin(a)) * depth;
-    }
-
-    /// <summary>Gap between the edge copy's ring and its reason label, degrees.</summary>
-    public const float LabelGap = 1f;
-
-    /// <summary>
-    /// Angle from the edge copy's centre to its label's centre so the label (<paramref name="labelWidthDegrees"/> by
-    /// <paramref name="labelHeightDegrees"/>) clears a ring of <paramref name="ringDegrees"/>, measured along the
-    /// pointer (<paramref name="outwardRight"/>, <paramref name="outwardUp"/>: its components on the view's right and up).
-    /// </summary>
-    public static float LabelClear(
-        float ringDegrees,
-        float labelWidthDegrees,
-        float labelHeightDegrees,
-        float outwardRight,
-        float outwardUp
-    ) =>
-        ringDegrees * 0.5f
-        + LabelGap
-        + (MathF.Abs(outwardRight) * labelWidthDegrees + MathF.Abs(outwardUp) * labelHeightDegrees)
-            * 0.5f;
-
-    /// <summary>The reason label's centre for an edge copy at <paramref name="copy"/>: <paramref name="clearDegrees"/>
-    /// back toward the view centre (against <paramref name="outward"/>), at the copy's depth, so the label shows with
-    /// the copy and never further out of view.</summary>
-    public static Vector3 LabelSpot(Vector3 eye, Vector3 copy, Vector3 outward, float clearDegrees)
-    {
-        var to = copy - eye;
-        float depth = to.Length();
-        if (depth < 1e-6f)
-            return copy;
-        var dir = to / depth;
-        var inward = -(outward - dir * Vector3.Dot(outward, dir));
-        if (inward.LengthSquared() < 1e-8f)
-            return copy;
-        inward = Vector3.Normalize(inward);
-        float a = clearDegrees * UnityQuat.Deg2Rad;
-        return eye + (dir * MathF.Cos(a) + inward * MathF.Sin(a)) * depth;
     }
 }
 

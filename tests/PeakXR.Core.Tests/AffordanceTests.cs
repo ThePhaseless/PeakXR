@@ -329,10 +329,10 @@ public class AffordanceTests
     }
 
     [Fact]
-    public void NotLit_PointsAtTheTrigger()
+    public void NotLit_SaysToLightItFirst()
     {
         Assert.Equal("Not lit", DenyText.Label(DenyReason.NotLit));
-        Assert.Contains("trigger", DenyText.Hint(DenyReason.NotLit));
+        Assert.Equal("Light it first", DenyText.Hint(DenyReason.NotLit));
         Assert.Equal(CueGlyph.Flame, DenyGlyph.For(DenyReason.NotLit));
     }
 

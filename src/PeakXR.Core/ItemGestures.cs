@@ -308,6 +308,15 @@ public static class LidLift
     public static float Fraction(float rise, float height) =>
         height <= 0f ? 1f : Math.Clamp(rise / height, 0f, 1f);
 
+    /// <summary>How far short of the lift's cap, as a share of the open time, the timer still counts as waiting: 1 cm
+    /// of a 0.25 m lift.</summary>
+    public const float WaitSlack = 0.04f;
+
+    /// <summary>The timer has run as far as the lid lets it, so it waits for the hand. <paramref name="held"/> is the
+    /// game's held time before this frame's <see cref="CapHeldTime"/>.</summary>
+    public static bool Waits(float held, float total, float fraction) =>
+        held >= (fraction - WaitSlack) * total;
+
     /// <summary>The held time to leave for the game, which then adds <paramref name="dt"/>; afterwards it is at most
     /// <paramref name="fraction"/> of <paramref name="total"/>, so the hold cannot complete before the lid is up.</summary>
     public static float CapHeldTime(float held, float total, float fraction, float dt)

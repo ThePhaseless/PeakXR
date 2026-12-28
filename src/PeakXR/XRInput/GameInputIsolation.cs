@@ -148,8 +148,7 @@ internal static class RebindSkipsControllersPatch
 [HarmonyPatch]
 internal static class RebindPromptPatch
 {
-    private const string Why =
-        "Keyboard or gamepad only\n<size=72%><color=#d8f4ee>Menu button cancels</color></size>";
+    private const string Why = "Keyboard or gamepad only\nMenu button cancels";
 
     private static readonly RebindPromptInput Input = new();
     private static AccessTools.FieldRef<

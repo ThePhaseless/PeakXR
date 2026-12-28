@@ -1,12 +1,14 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Interact.Physical;
 using PeakXR.Inventory;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.World;
 using PeakXR.VR;
+using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -28,7 +30,7 @@ namespace PeakXR.UI.Lobby;
 /// <para>
 /// The slot is the recessed pad on the counter of level3 <c>AirportGateKiosk</c> (mesh <c>kiosk</c>, measured
 /// offline, <see cref="BoardingCard.SlotLocal"/>). A changed mesh falls back to the kiosk's top centre with one log
-/// line, and the coaching ring shows wherever the slot is, so the insert never fails without a word.
+/// line, and near it the coaching plate says what the push does (the pass's own START), wherever the slot is.
 /// </para>
 /// Runs after ui.world (31000) has placed the canvas for the frame.
 /// </summary>
@@ -48,6 +50,9 @@ internal sealed class PassCard : MonoBehaviour
     private RectTransform cardFor;
     private AirportCheckInKiosk slotKiosk;
     private Vector3 fallbackSlot;
+
+    /// <summary>What the slot's plate says, made once per open of the pass.</summary>
+    private string markText;
 
     public static PassCard Instance { get; private set; }
 
@@ -119,6 +124,7 @@ internal sealed class PassCard : MonoBehaviour
         cardFor = null;
         CardRect = null;
         slotKiosk = null;
+        markText = null;
         insert.Reset();
         MenuPoke.HeldBy(null, -1);
     }
@@ -221,6 +227,7 @@ internal sealed class PassCard : MonoBehaviour
             busyRight
         );
         insert.Reset();
+        markText = null;
         if (canvas == null)
             canvas = pass.GetComponentInParent<Canvas>(true);
         MenuPoke.HeldBy(Hand >= 0 ? canvas : null, Hand);
@@ -354,7 +361,10 @@ internal sealed class PassCard : MonoBehaviour
 
         bool left = Hand == 0;
         if (!insert.Spent && NearestDistance <= RealScale.World(BoardingCard.MarkDistance))
-            Affordance.Mark(left, Slot, DenyHint.At(Slot));
+        {
+            markText ??= MarkText(pass);
+            Affordance.Mark(left, Slot, DenyHint.At(Slot), markText);
+        }
         if (
             insert.Update(
                 NearestDistance,
@@ -364,6 +374,14 @@ internal sealed class PassCard : MonoBehaviour
             )
         )
             Insert(pass, left);
+    }
+
+    /// <summary>What the push does, in the words of the pass's own Start button, and how.</summary>
+    private static string MarkText(BoardingPass pass)
+    {
+        var start = pass.startGameButton;
+        var label = start != null ? start.GetComponentInChildren<TMP_Text>(true) : null;
+        return HeldGestures.Coaching(label != null ? label.text : null, HintText.PushCard);
     }
 
     /// <summary>The kiosk's slot frame, checked against the measured mesh once per kiosk.</summary>
@@ -390,14 +408,14 @@ internal sealed class PassCard : MonoBehaviour
     {
         if (LoadingScreenHandler.loading)
         {
-            Refuse(left, DenyReason.NotNow, "Already loading");
+            Refuse(left, DenyReason.NotNow, HintText.CardLoading);
             return;
         }
         var start = pass.startGameButton;
         // Vanilla never disables Start (A/BoardingPass.cs:105-114); a later game version might, as the laser respects.
         if (start == null || !start.interactable || !start.gameObject.activeInHierarchy)
         {
-            Refuse(left, DenyReason.Locked, "Can't board now");
+            Refuse(left, DenyReason.Locked, HintText.CardCantBoard);
             return;
         }
         pass.StartGame();
@@ -413,7 +431,7 @@ internal sealed class PassCard : MonoBehaviour
     {
         Refusals++;
         Affordance.DenyKept(left, Slot, reason, DenyHint.At(Slot), text);
-        Plugin.Log.LogInfo($"[ui.lobby] boarding card in the slot refused: {text}");
+        Plugin.Log.LogInfo($"[ui.lobby] boarding card in the slot refused: {reason}");
     }
 
     /// <summary>Re-poses the card just before rendering so it does not trail the tracked hand, only at the width

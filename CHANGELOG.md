@@ -10,6 +10,16 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ### Changed
 
+- Hints now stand on a small plate over the thing they are about, and all look alike. The first line says what happens, the next ones how, with the button drawn as a key. While you hold, a bar fills on the same plate where a ring used to.
+- A refused action says why and what to do instead, every time, on a dark red plate. Before, the reason showed only once per kind. `UI.FirstTimeRefusalLabels` and its Reset button are gone.
+- The labels and the see-through controller at your hand are gone in play. Take an item and a plate over it says for a few seconds what it does and how. The switch is still `UI.ButtonLabels`, now called "Held item hints".
+- An item you are about to pick up shows its name again. `UI.TargetNames` is on by default, also for a saved config that has it off; turn it off again to see only the glow.
+- With `UI.ButtonLabels` or `UI.TargetPrompt` off, or `UI.Hand.ProgressRing` on Hud, the game's own prompts or ring are on the HUD instead. `UI.Hand.ProgressRingSize` is removed.
+- The hint to use both hands shows only for launchers and for items that need both, and not while you eat, cook, stow or feed. (#447)
+- Suitcases: a hand that waits on the lid is told to lift.
+- Feeding and healing: a plate on your friend names what they get before you pull the trigger, if that trigger could also use the item on you. Food at rest beside a friend shows nothing. (#415)
+- "Hold still", "Raise your hand" and the other coaching texts now show by default; `UI.ActionHints` turns them off.
+- A torch at rest beside a campfire no longer shows a red ring, and the boarding card's hint shows only near the pad and says that it starts the run.
 - PeakXR starts VR through OpenXR only; Valve's OpenVR plugin is gone. If OpenXR does not start on your PC, the game now plays flat where 0.5.0 tried OpenVR next.
 - Your old settings carry over. `Mode = OpenVR` in `PeakXR.Preloader.cfg` becomes `Mode = OpenXR` once, and the launch option `-peakxr-openvr` does the same as `-peakxr-openxr`; the log has a warning for each. `OpenVRFallback` and `XR.FallbackToOpenVR` are removed from the config files. The first launch deletes the OpenVR files 0.5.0 left in the game's data folder.
 - On Windows, a headset on SteamVR works even when another OpenXR runtime is active: PeakXR picks SteamVR's runtime for the game only and leaves your system setting alone. If PEAK runs as administrator, OpenXR ignores that choice and SteamVR has to be the active runtime.

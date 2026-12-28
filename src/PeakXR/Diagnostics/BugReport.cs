@@ -58,7 +58,7 @@ internal static class BugReport
     {
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
         {
-            Affordance.DenyKept(left, at, DenyReason.TooSoon);
+            Affordance.DenyKept(left, at, DenyReason.TooSoon, default, HintText.ReportSaving);
             return false;
         }
         string folder = null;
@@ -86,7 +86,7 @@ internal static class BugReport
             System.Threading.Volatile.Write(ref busy, 0);
             Plugin.Log.LogError(UserPath.Redact($"[debug] bug report not saved ({folder}): {e}"));
             LastError = e.Message;
-            Affordance.DenyKept(left, at, DenyReason.CantUse);
+            Affordance.DenyKept(left, at, DenyReason.CantUse, default, HintText.ReportNotSaved);
             return false;
         }
     }
@@ -129,7 +129,13 @@ internal static class BugReport
             Plugin.Log.LogError(
                 UserPath.Redact($"[debug] bug report {LastFolder} failed: {error}")
             );
-            Affordance.DenyKept(cueLeft, cueAt, DenyReason.CantUse);
+            Affordance.DenyKept(
+                cueLeft,
+                cueAt,
+                DenyReason.CantUse,
+                default,
+                HintText.ReportNotSaved
+            );
             return;
         }
         Plugin.Log.LogMessage(UserPath.Redact($"[debug] bug report saved: {LastFolder}"));
@@ -138,8 +144,7 @@ internal static class BugReport
             cueAt,
             DenyReason.HappenedHere,
             DenyHint.At(cueAt),
-            "Bug report saved",
-            forceText: true
+            "Bug report saved"
         );
     }
 

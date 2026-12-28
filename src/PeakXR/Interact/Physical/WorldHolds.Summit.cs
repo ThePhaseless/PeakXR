@@ -107,6 +107,9 @@ internal static partial class WorldHolds
     /// <summary>The socket the held amulet is headed for, -1 when none; for the self-test (vr.89b).</summary>
     internal static int SocketTarget { get; private set; } = -1;
 
+    /// <summary>What the socket the amulet is for says, in the statue's own words.</summary>
+    private static string socketText;
+
     private static bool Seen(int frame) => Time.frameCount - frame <= 2;
 
     private static void TickSocket(Character c, bool on)
@@ -137,6 +140,7 @@ internal static partial class WorldHolds
                 if (s != null && s.isActiveAndEnabled)
                 {
                     statue = s;
+                    socketText = null;
                     break;
                 }
             }
@@ -188,14 +192,18 @@ internal static partial class WorldHolds
         }
         AltarNear.Reset();
         // Pointed at (or looked at) within vanilla's interact reach: the grip runs the game's own hold there, as a
-        // flat player's look does. Show which socket it fills.
+        // flat player's look does. Show which socket it fills, until that hold runs.
         if (
             !Socket.Active
+            && !heldNow
             && Affordance.Hints
             && interaction != null
             && ReferenceEquals(interaction.currentHovered, statue)
         )
-            Affordance.Mark(left, centers[socket], DenyHint.At(centers[socket]));
+        {
+            socketText ??= HeldGestures.Coaching(statue.GetInteractionText(), HintText.BringHere);
+            Affordance.Mark(left, centers[socket], DenyHint.At(centers[socket]), socketText);
+        }
         // The pointed hold feels the same ramp, on the pointing hand (or the amulet hand for a head-aimed grip).
         if (heldNow && !Socket.Active)
         {

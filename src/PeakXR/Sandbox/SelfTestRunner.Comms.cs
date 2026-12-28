@@ -341,8 +341,7 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         yield return TapDrop();
         yield return ExpectCue(left, DenyReason.NothingHeld, mark);
-        // The label names the ping button and side for the controller in hand (#448); it is forced, so it shows on
-        // every firing, not only NothingHeld's first.
+        // The plate names the ping button and side for the controller in hand (#448).
         string labelNote = "";
         if (stepOk)
         {
@@ -358,14 +357,10 @@ internal sealed partial class SelfTestRunner
                 XRInputSampler.ControllerUsages(pingLeft).Length > 0
                     ? ControllerGhosts.PrintedGlyph(pingControl, pingLeft)
                     : null;
-            string want =
-                glyph != null
-                    ? ReadableText.LiftSmall(
-                        DenyText.NothingHeld(pingLeft, glyph),
-                        AffordanceRuntime.HintDegrees
-                    )
-                    : null;
-            string frameName = pingLeft ? "Ping: left D-PAD UP" : "Ping: right B/X/Y";
+            string want = glyph != null ? DenyText.NothingHeld(pingLeft, glyph) : null;
+            // The glyph a literal: the runtime's would compare the text with itself.
+            string frameName =
+                "[" + ControllerLabels.KeyCap(pingLeft ? "D-PAD UP" : "B/X/Y", pingLeft) + "] ping";
             if (want != null)
                 yield return WaitFor(
                     () => AffordanceRuntime.LabelShown && AffordanceRuntime.LabelText == want,
@@ -376,7 +371,7 @@ internal sealed partial class SelfTestRunner
                 Fail(
                     $"no printed ping button on a Steam Frame ('{device}'), expected '{frameName}'"
                 );
-            // No printed ping button (Vive wand, WMR) or no device: the stock first-time hint, nothing to compare.
+            // No printed ping button (Vive wand, WMR) or no device: the stock hint, nothing to compare.
             else if (want == null)
                 labelNote = $"; no printed ping button on {device ?? "no device"}, stock hint";
             else if (!AffordanceRuntime.LabelShown || AffordanceRuntime.LabelText != want)
@@ -390,27 +385,21 @@ internal sealed partial class SelfTestRunner
                 Fail($"NothingHeld label on a Steam Frame does not read '{frameName}': '{want}'");
             else
             {
-                // The label's mesh follows its text at the next render.
-                yield return null;
-                var label = AffordanceRuntime.Label;
-                GlyphEms(label, out float least, out float most);
-                float small = ReadableText.Degrees(
-                    least * Mathf.Abs(label.transform.lossyScale.y),
-                    Vector3.Distance(VRRig.Instance.Head.position, label.transform.position)
+                HintPlates.TryView(
+                    left ? HintSlot.RefusalLeft : HintSlot.RefusalRight,
+                    out var plate
                 );
                 float floor = ReadableText.MinDegrees * SpatialRuntime.TextScale;
                 labelNote = F(
-                    $"; label '{want.Replace('\n', ' ')}' on {device ?? "no device"}, smallest text {small:0.00} deg"
+                    $"; plate '{want.Replace('\n', ' ')}' on {device ?? "no device"}, how row {plate.HowDegrees:0.00} deg"
                 );
-                if (!(most > 0f))
-                    Fail("the NothingHeld label draws no glyph");
-                else if (!(small >= floor - 0.05f))
+                if (!(plate.HowDegrees >= floor - 0.05f))
                     Fail(
                         F(
-                            $"the NothingHeld label's smallest text is {small:0.00} deg, under {floor:0.00} deg"
+                            $"the NothingHeld plate's how row is {plate.HowDegrees:0.00} deg, under {floor:0.00} deg"
                         )
                     );
-                yield return ShotAt("vr-462-label", label.transform.position);
+                yield return ShotAt("vr-462-label", plate.Centre);
             }
         }
         EndGlance();

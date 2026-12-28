@@ -10,7 +10,6 @@ using PeakXR.UI.Controllers;
 using PeakXR.UI.Spatial;
 using PeakXR.VR;
 using PeakXR.XR;
-using TMPro;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
@@ -37,69 +36,31 @@ internal sealed partial class SelfTestRunner
 
     static bool StartSaid(string prefix) => Starts(RigDriver.StartHeightSaid, prefix);
 
-    /// <summary>The smallest and largest em (points) among the glyphs <paramref name="label"/> draws, size tags
-    /// included; infinity and 0 when it draws none.</summary>
-    static void GlyphEms(TMP_Text label, out float least, out float most)
+    /// <summary>vr.456's prompt as the eye sees it (#456): the off hand's coaching plate names both triggers in rows, its
+    /// title at least <see cref="ReadableText.PromptDegrees"/> and its rows at least <see cref="ReadableText.MinDegrees"/>,
+    /// both times <c>UI.TextScale</c> (less 0.1 for the eye moving between the pose and the read), opaque and clear above
+    /// the ring under it. Null when it reads; <paramref name="seen"/> says what was measured either way.</summary>
+    static string PromptPlateBad(in HintView plate, bool offLeft, Vector3 eye, out string seen)
     {
-        var info = label.textInfo;
-        least = float.PositiveInfinity;
-        most = 0f;
-        for (int i = 0; i < info.characterCount; i++)
-        {
-            var ch = info.characterInfo[i];
-            if (!ch.isVisible)
-                continue;
-            least = Mathf.Min(least, ch.pointSize);
-            most = Mathf.Max(most, ch.pointSize);
-        }
-    }
-
-    /// <summary>vr.456's prompt text as the eye sees it (#456): every drawn glyph's em at least
-    /// <see cref="ReadableText.MinDegrees"/> and the largest at least <see cref="ReadableText.PromptDegrees"/>, both
-    /// times <c>UI.TextScale</c> (less 0.1 for the eye moving between the pose and the read), its lowest glyph
-    /// above the ring under it, clear of the ring's edge, and opaque on the full dark halo (an underlay at least
-    /// 0.4 wide, else an outline) that backs it over sand and sky. Null when it reads; <paramref name="seen"/> says
-    /// what was measured either way.</summary>
-    static string PromptTextBad(TMP_Text label, Vector3 eye, Vector3 ring, out string seen)
-    {
-        GlyphEms(label, out float least, out float most);
-        float perPoint = Mathf.Abs(label.transform.lossyScale.y);
-        float distance = Vector3.Distance(eye, label.transform.position);
-        float small = ReadableText.Degrees(least * perPoint, distance);
-        float big = ReadableText.Degrees(most * perPoint, distance);
-        var bounds = label.textBounds;
-        var low = label.transform.TransformPoint(new Vector3(bounds.center.x, bounds.min.y, 0f));
-        float clear =
-            (low.y > ring.y ? 1f : -1f) * Vector3.Angle(low - eye, ring - eye)
-            - CueLayout.HoverDegrees * 0.5f;
         float scale = SpatialRuntime.TextScale;
-        var mat = label.fontSharedMaterial;
-        bool backed =
-            mat != null
-            && (
-                (
-                    mat.IsKeywordEnabled(ShaderUtilities.Keyword_Underlay)
-                    && mat.GetFloat(ShaderUtilities.ID_UnderlayDilate) >= 0.4f
-                )
-                || (
-                    mat.HasProperty(ShaderUtilities.ID_OutlineWidth)
-                    && mat.GetFloat(ShaderUtilities.ID_OutlineWidth) >= 0.1f
-                )
-            );
+        float clear =
+            Vector3.Angle(plate.Centre - eye, plate.Anchor - eye)
+            - plate.Degrees.y / 2f
+            - CueLayout.HoverDegrees / 2f;
         seen = F(
-            $"text em {small:0.00} to {big:0.00} deg at {distance:0.00} m, text scale {scale:0.00}, {clear:0.0} deg over the ring, alpha {label.color.a:0.00}, material {(mat != null ? mat.name : "none")}"
+            $"title {plate.TitleDegrees:0.00} deg, rows {plate.HowDegrees:0.00} deg, text scale {scale:0.00}, {clear:0.0} deg over the ring, alpha {plate.Alpha:0.00}, '{plate.Text.Replace('\n', ' ')}'"
         );
-        if (!(small >= ReadableText.MinDegrees * scale - 0.1f))
-            return F(
-                $"the prompt's smallest text is under {ReadableText.MinDegrees * scale:0.0} deg"
-            );
-        if (!(big >= ReadableText.PromptDegrees * scale - 0.1f))
-            return F($"the prompt's text is under {ReadableText.PromptDegrees * scale:0.0} deg");
-        if (!(label.color.a >= 0.99f))
-            return "the prompt's text is not opaque";
-        if (!backed)
-            return "the prompt's text has no dark halo behind it";
-        return clear > 0f ? null : "the prompt's text reaches into its ring";
+        string dom = offLeft ? "\n[Right trigger] set height" : "\n[Left trigger] set height";
+        string off = offLeft ? "\n[Left trigger] skip" : "\n[Right trigger] skip";
+        if (!plate.Text.EndsWith(dom + off, StringComparison.Ordinal))
+            return "the prompt does not name both triggers in rows";
+        if (!(plate.HowDegrees >= ReadableText.MinDegrees * scale - 0.1f))
+            return F($"the prompt's rows are under {ReadableText.MinDegrees * scale:0.0} deg");
+        if (!(plate.TitleDegrees >= ReadableText.PromptDegrees * scale - 0.1f))
+            return F($"the prompt's title is under {ReadableText.PromptDegrees * scale:0.0} deg");
+        if (!(plate.Alpha >= 0.99f))
+            return "the prompt's plate is not opaque";
+        return clear > 0f ? null : "the prompt's plate reaches into its ring";
     }
 
     IEnumerator StartHeightStep()
@@ -123,6 +84,13 @@ internal sealed partial class SelfTestRunner
             Fail("Camera.WorldScale not bound");
             yield break;
         }
+        var hints = AffordanceFeature.ActionHints;
+        if (hints == null)
+        {
+            Fail("UI.ActionHints not bound");
+            yield break;
+        }
+        bool hintsWas = hints.Value;
         Character c = null;
         yield return StanceSetup(x => c = x);
         if (c == null)
@@ -135,6 +103,7 @@ internal sealed partial class SelfTestRunner
         {
             // Off before VR comes back, so a step cut off mid-restart arms nothing for the next one.
             entry.Value = false;
+            hints.Value = hintsWas;
             rig.OriginOverride = overrideWas;
             Script(true).Trigger = 0f;
             Script(false).Trigger = 0f;
@@ -161,10 +130,6 @@ internal sealed partial class SelfTestRunner
         float alphaAtChange = float.NaN;
         float saidAt = -1f;
         bool labelSaid = false;
-
-        // The prompt's label size, and the result notice's after it: the notice is back at a hint's size.
-        float promptPoints = float.NaN;
-        float noticePoints = float.NaN;
 
         static StartHeight Sh() => RigDriver.StartCalibration;
 
@@ -280,41 +245,36 @@ internal sealed partial class SelfTestRunner
                 || !Starts(text, "Stand straight")
             )
             {
-                AffordanceRuntime.HoverDrawn(offLeft, out var slot, out _);
+                AffordanceRuntime.HoverDrawn(offLeft, out var cue, out _);
                 Fail(
-                    $"{what}: triggers taken before the prompt's text: phase {sh.Phase}, label {(AffordanceRuntime.LabelShown ? "shown" : "hidden")} '{FirstLine(text)}', the off hand's cue {slot}"
+                    $"{what}: triggers taken before the prompt's text: phase {sh.Phase}, label {(AffordanceRuntime.LabelShown ? "shown" : "hidden")} '{FirstLine(text)}', the off hand's cue {cue}"
                 );
                 yield break;
             }
+            var slot = offLeft ? HintSlot.CoachLeft : HintSlot.CoachRight;
             yield return WaitFor(
-                () =>
-                    AffordanceRuntime.HoverDrawn(offLeft, out var r, out _)
-                    && r == DenyReason.Coach
-                    && ControllerHints.Lit(dom, VRControl.Trigger),
+                () => HintPlates.TryView(slot, out var up) && up.Alpha >= 0.99f,
                 1f
             );
-            bool drawn = AffordanceRuntime.HoverDrawn(offLeft, out var reason, out var ring);
-            var label = AffordanceRuntime.Label;
-            float off =
-                label != null
-                    ? Vector3.Angle(rig.Head.forward, label.transform.position - rig.Head.position)
-                    : float.NaN;
-            if (!drawn || reason != DenyReason.Coach)
-                Fail($"{what}: the prompt's mark is not drawn at the off hand's cue ({reason})");
-            else if (!ControllerHints.Lit(dom, VRControl.Trigger))
-                Fail($"{what}: the confirming trigger is not lit on the controller");
+            bool drawn = HintPlates.TryView(slot, out var plate);
+            float off = drawn
+                ? Vector3.Angle(rig.Head.forward, plate.Centre - rig.Head.position)
+                : float.NaN;
+            if (!drawn)
+                Fail($"{what}: the prompt's plate is not drawn at the off hand's slot");
+            else if (
+                ControllerHints.Lit(dom, VRControl.Trigger)
+                || ControllerHints.Lit(offLeft, VRControl.Trigger)
+            )
+                Fail($"{what}: the prompt puts the controller model in the hands");
             else if (!(off <= cone))
                 Fail(
                     F($"{what}: the prompt stands {off:0} deg off the look, want {cone:0} at most")
                 );
-            else if (PromptTextBad(label, rig.Head.position, ring, out var seen) is { } bad)
+            else if (PromptPlateBad(plate, offLeft, rig.Head.position, out var seen) is { } bad)
                 Fail($"{what}: {bad} ({seen})");
-            else
-            {
-                promptPoints = label.fontSize;
-                if (what == "short")
-                    notes.Add("short: " + seen);
-            }
+            else if (what == "short")
+                notes.Add("short: " + seen);
         }
 
         // A scripted pull: taken from the game, seen by the prompt.
@@ -359,10 +319,7 @@ internal sealed partial class SelfTestRunner
                 && Now - saidAt <= 1f
                 && Starts(AffordanceRuntime.LabelText, "Eye height set")
             )
-            {
                 labelSaid = true;
-                noticePoints = AffordanceRuntime.Label.fontSize;
-            }
             return true;
         }
 
@@ -507,12 +464,6 @@ internal sealed partial class SelfTestRunner
             else if (!labelSaid)
                 fails.Add(
                     $"the result notice did not keep the label ('{FirstLine(AffordanceRuntime.LabelText)}')"
-                );
-            else if (!(noticePoints < promptPoints))
-                fails.Add(
-                    F(
-                        $"the result notice kept the prompt's text size ({noticePoints:0} pt, the prompt {promptPoints:0})"
-                    )
                 );
             if (fails.Count > 0)
                 Fail(string.Join(", ", fails) + " | " + note);
@@ -711,7 +662,9 @@ internal sealed partial class SelfTestRunner
             Place(StartTall);
             notes.Add("turned: hid 60 deg off, came back ahead of the new look");
 
-            // ------------------------------------------------ 7. lookup: off level it never goes up, and says so once
+            // ------------------------------------------------ 7. lookup: off level it never goes up, and says so once.
+            // UI.ActionHints off: that switch hides what teaches, and this prompt has the triggers, so it still shows.
+            hints.Value = false;
             if (!Rearm(StartTall, 40f))
                 yield break;
             string upBad = null;
@@ -734,10 +687,12 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return Close("lookup");
+            // Back on: the next clause's test mark is a coaching one.
+            hints.Value = hintsWas;
             if (!stepOk)
                 yield break;
             notes.Add(
-                "lookup: no prompt 40 deg up, the waiting notice once, the prompt once level"
+                "lookup, UI.ActionHints off: no prompt 40 deg up, the waiting notice once, the prompt once level"
             );
 
             // ------------------------------------------------ 8. marked: another feature's cue in the off hand's slot

@@ -116,8 +116,7 @@ internal static class DebugGesture
             at,
             DenyReason.HappenedHere,
             DenyHint.At(at),
-            System.FormattableString.Invariant($"Marker {n}"),
-            forceText: true
+            System.FormattableString.Invariant($"Marker {n}")
         );
     }
 }

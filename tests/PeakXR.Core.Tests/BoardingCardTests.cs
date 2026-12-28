@@ -195,6 +195,12 @@ public class BoardingCardTests
         Assert.False(latch.Update(0.05f, true, R, Arm));
     }
 
+    /// <summary>The hint at the pad came up from across the room, long before the card was on its way there. It shows
+    /// while the card is near, and before the push can count.</summary>
+    [Fact]
+    public void Mark_ShowsOnlyNearTheSlot() =>
+        Assert.InRange(BoardingCard.MarkDistance, BoardingCard.ArmDistance, 0.6f);
+
     // PickHand(opener, last, offHand, laserFixed, leftBusy, rightBusy); 0 is left, 1 right, -1 none.
     [Fact]
     public void PickHand_TheOpenerWhenFree() =>

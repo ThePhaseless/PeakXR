@@ -27,12 +27,11 @@ internal sealed partial class SelfTestRunner
     /// <c>EquipSlot(None)</c>), then held in the left hand. Each phase logs and shoots every ring drawn. Red when
     /// (A) a fuel or uses ring (HeldGauges, SlotGhosts) is drawn on a held or stowed item with <c>totalUses</c> 0 or 1,
     /// which can only read full until the game destroys it (Item.cs:463-467, Action_ReduceUses.cs:27-30), or
-    /// (B) the second-grip ring is drawn the whole second under the barrel without its exact label
-    /// (<see cref="SecondGripRing.Label"/>) on at least 90 % of the frames and on the last one. No ring there, or one
-    /// under full strength after the second, is a setup that did not hold. With the label up, a first refusal must take
-    /// it and the ring's label must come back (<see cref="LabelBackAfterRefusal"/>). The ground and aimed phases are
-    /// recorded only. <c>UI.HeldItemGauges</c>, <c>UI.ActionHints</c> and <c>UI.FirstTimeRefusalLabels</c> are logged as
-    /// found and turned on, <c>UI.ActionHintText</c> off, so only a label that forces its text can show (all put back
+    /// (B) the second-grip ring is drawn the whole second under the barrel without its exact plate
+    /// (<see cref="HintText.SecondHand"/>) on at least 90 % of the frames and on the last one. No ring there, or one
+    /// under full strength after the second, is a setup that did not hold. With the label up, a refusal must show over
+    /// it and the ring's label must be there after (<see cref="LabelBackAfterRefusal"/>). The ground and aimed phases are
+    /// recorded only. <c>UI.HeldItemGauges</c> and <c>UI.ActionHints</c> are logged as found and turned on (put back
     /// after). The held phases give the item (<see cref="GiveAndHold"/>): neither ring reads how it came to
     /// the hand.
     /// </summary>
@@ -41,42 +40,25 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         var gauges = SpatialFeature.Settings?.HeldItemGauges;
         var hints = AffordanceFeature.ActionHints;
-        var hintText = AffordanceFeature.ActionHintText;
-        var firstLabels = AffordanceFeature.FirstTimeRefusalLabels;
-        if (
-            c == null
-            || gauges == null
-            || hints == null
-            || hintText == null
-            || firstLabels == null
-            || !Affordance.Enabled
-        )
+        if (c == null || gauges == null || hints == null || !Affordance.Enabled)
         {
             Fail("setup did not hold: no local character, ui.spatial or ui.affordance");
             yield break;
         }
         string settings = F(
-            $"UI.HeldItemGauges {gauges.Value}, UI.ActionHints {hints.Value} as found, both on for the step; UI.ActionHintText {hintText.Value}, UI.FirstTimeRefusalLabels {firstLabels.Value} as found, off and on for the step; Interaction.RequireTwoHands {Interact.InteractConfig.Instance.RequireTwoHandsEntry?.Value.ToString() ?? "not bound"}, left as found"
+            $"UI.HeldItemGauges {gauges.Value}, UI.ActionHints {hints.Value} as found, both on for the step; Interaction.RequireTwoHands {Interact.InteractConfig.Instance.RequireTwoHandsEntry?.Value.ToString() ?? "not bound"}, left as found"
         );
         Plugin.Log.LogInfo("[selftest] vr.597b " + settings);
         bool wasGauges = gauges.Value;
         bool wasHints = hints.Value;
-        bool wasHintText = hintText.Value;
-        bool wasFirstLabels = firstLabels.Value;
-        ulong wasSeen = AffordanceRuntime.Seen;
         OnRestore(() =>
         {
             gauges.Value = wasGauges;
             hints.Value = wasHints;
-            hintText.Value = wasHintText;
-            firstLabels.Value = wasFirstLabels;
-            AffordanceRuntime.Seen = wasSeen;
             Script(false).StickTouch = false;
         });
         gauges.Value = true;
         hints.Value = true;
-        hintText.Value = false;
-        firstLabels.Value = true;
         // Every red: "reproduced (A|B): ...", "setup did not hold: ...", or "<launcher> under: ..." when the label did
         // not go to a refusal or did not come back.
         var reproduced = new List<string>();
@@ -195,6 +177,13 @@ internal sealed partial class SelfTestRunner
             yield return MoveTo(true, () => Mid() + Vector3.down * 0.25f, 0.3f);
             // The fade first, as vr.14c waits for it: the second is judged from the ring's first frame.
             yield return WaitFor(() => AffordanceRuntime.GripRingDrawn(true, out _, out _), 1f);
+            string want = HintText.SecondHand(
+                ItemHoldTable.CanUse(
+                    info.Profile.Handedness,
+                    false,
+                    Interact.InteractConfig.Instance.RequireTwoHands
+                )
+            );
             bool ringAll = true;
             float minAlpha = 1f;
             string label = null;
@@ -208,17 +197,17 @@ internal sealed partial class SelfTestRunner
                 ringAll &= ring;
                 minAlpha = Mathf.Min(minAlpha, ring ? alpha : 0f);
                 frames++;
-                string text = LabelNow();
-                if (text == SecondGripRing.Label)
+                string text = SecondGripText();
+                if (text == want)
                     labelFrames++;
                 else if (label == null && !string.IsNullOrEmpty(text))
                     label = text;
             }
-            bool labelAtEnd = LabelNow() == SecondGripRing.Label;
+            bool labelAtEnd = SecondGripText() == want;
             float gap = Vector3.Distance(rig.Hand(true).position, Mid());
             AffordanceRuntime.GripRingDrawn(true, out _, out float endAlpha);
             string at = F(
-                $", hand {gap:0.00} m from the line's middle, ring the whole second {ringAll} (min alpha {minAlpha:0.00}, end {endAlpha:0.00}), label '{SecondGripRing.Label}' on {labelFrames}/{frames} frames and at the end {labelAtEnd}, other text '{label ?? "none"}'"
+                $", hand {gap:0.00} m from the line's middle, ring the whole second {ringAll} (min alpha {minAlpha:0.00}, end {endAlpha:0.00}), label '{want}' on {labelFrames}/{frames} frames and at the end {labelAtEnd}, other text '{label ?? "none"}'"
             );
             notes.Add(RingLine(launcher, "under", Fuel(), at));
             bool labelled = false;
@@ -257,7 +246,7 @@ internal sealed partial class SelfTestRunner
                 b = true;
                 found.Add(
                     F(
-                        $"reproduced (B): {launcher}: the second-grip ring drawn 1 s with no '{SecondGripRing.Label}' label{at}"
+                        $"reproduced (B): {launcher}: the second-grip ring drawn 1 s with no '{want}' label{at}"
                     )
                 );
             }
@@ -266,7 +255,7 @@ internal sealed partial class SelfTestRunner
             // The picture first: it shows the ring with its label, before a refusal takes the label.
             yield return ShotAt(shot + "under", Mid());
             if (labelled)
-                yield return LabelBackAfterRefusal(launcher, Mid, found, notes);
+                yield return LabelBackAfterRefusal(launcher, want, Mid, found, notes);
         }
         yield return MoveTrack(true, rest, 0.3f);
 
@@ -341,11 +330,11 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>vr.597b, after the label verdict: the one label goes to a refusal whose text shows and comes back to the
-    /// second-grip ring once that refusal has faded (#447). A first Locked refusal at the free left hand, as vr.220
-    /// fires it at the right; the hand stays under the barrel throughout.</summary>
+    /// <summary>vr.597b, after the label verdict: a refusal beside the second-grip label shows its own text, and the label is
+    /// there once that refusal has faded (#447). A Locked refusal at the free left hand, as vr.220 fires it at the right; the hand stays under the barrel throughout.</summary>
     IEnumerator LabelBackAfterRefusal(
         string launcher,
+        string label,
         Func<Vector3> mid,
         List<string> found,
         List<string> notes
@@ -354,8 +343,6 @@ internal sealed partial class SelfTestRunner
         const DenyReason reason = DenyReason.Locked;
         var rig = VRRig.Instance;
         string want = DenyText.Label(reason);
-        // Unseen again for each launcher: the first pass marks it seen.
-        AffordanceRuntime.Seen &= ~(1ul << (int)reason);
         Affordance.ResetGate();
         if (!Affordance.DenyKeptAtHand(true, reason))
         {
@@ -369,13 +356,13 @@ internal sealed partial class SelfTestRunner
         {
             SetHand(true, rig.Origin.InverseTransformPoint(mid() + Vector3.down * 0.25f));
             yield return null;
-            text = LabelNow();
+            text = Refusal();
             took = text != null && text.StartsWith(want, StringComparison.Ordinal);
         }
         if (!took)
         {
             found.Add(
-                $"{launcher} under: a first Locked refusal with the second-grip label up showed '{text ?? "none"}' for 0.5 s, not '{want}': the ring kept the label from a refusal (#447)"
+                $"{launcher} under: a Locked refusal with the second-grip label up showed '{text ?? "none"}' for 0.5 s, not '{want}': the ring kept the place from a refusal (#447)"
             );
             yield break;
         }
@@ -385,8 +372,8 @@ internal sealed partial class SelfTestRunner
         {
             SetHand(true, rig.Origin.InverseTransformPoint(mid() + Vector3.down * 0.25f));
             yield return null;
-            text = LabelNow();
-            back = text == SecondGripRing.Label;
+            text = SecondGripText();
+            back = text == label && Refusal() == null;
         }
         if (!back)
             found.Add(
@@ -397,10 +384,17 @@ internal sealed partial class SelfTestRunner
         else
             notes.Add(
                 F(
-                    $"{launcher} under: a first Locked refusal took the label after {tookAfter:0.00} s, the second-grip label was back {Now - fired:0.00} s after it"
+                    $"{launcher} under: a Locked refusal showed after {tookAfter:0.00} s, the second-grip label was the one up {Now - fired:0.00} s after it"
                 )
             );
+
+        static string Refusal() =>
+            HintPlates.TryView(HintSlot.RefusalLeft, out var view) ? view.Text : null;
     }
+
+    /// <summary>The second-grip plate's text while it is up, else null.</summary>
+    static string SecondGripText() =>
+        HintPlates.TryView(HintSlot.SecondGrip, out var view) ? view.Text : null;
 
     /// <summary>The held phase: the item in the natural hold, the eyes on the hand, every ring and the item's uses read;
     /// rule A judged (<see cref="JudgeUses"/>), <paramref name="tripped"/> called when it trips.</summary>
@@ -492,8 +486,8 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>Logs and returns one phase's line: the fuel ring, both second-grip rings, the target prompt's hold ring,
-    /// the shown button labels and the affordance label.</summary>
+    /// <summary>Logs and returns one phase's line: the fuel ring, both second-grip rings, the plate at the target,
+    /// the held item's plate and the plate that came up last.</summary>
     static string RingLine(
         string launcher,
         string phase,
@@ -501,16 +495,15 @@ internal sealed partial class SelfTestRunner
         string extra
     )
     {
-        var rig = VRRig.Instance;
+        static string Plate(HintSlot slot) =>
+            HintPlates.TryView(slot, out var view) ? view.Text.Replace('\n', ' ') : "none";
         static string Grip(bool left) =>
             AffordanceRuntime.GripRingDrawn(left, out _, out float alpha)
                 ? F($"{alpha:0.00}")
                 : "off";
-        // Radius 0: no clash can match, only the shown plates are counted.
-        LabelClash(rig.Head.position, rig.Head.position + rig.Head.forward, 0f, out int labels);
         string hint = AffordanceRuntime.LabelShown ? AffordanceRuntime.LabelText : null;
         string line = F(
-            $"{launcher} {phase}: fuel ring {fuel.Drawn}/{(fuel.Drawn ? F($"{fuel.Value:0.00}") : "none")}, grip ring L/R {Grip(true)}/{Grip(false)}, hold ring {TargetPrompt.Drawn(PromptVerb.Hold)}, labels {labels}, hint '{hint ?? "none"}'{extra}"
+            $"{launcher} {phase}: fuel ring {fuel.Drawn}/{(fuel.Drawn ? F($"{fuel.Value:0.00}") : "none")}, grip ring L/R {Grip(true)}/{Grip(false)}, target plate '{Plate(HintSlot.Target)}', held plate '{Plate(HintSlot.Held)}', hint '{hint ?? "none"}'{extra}"
         );
         Plugin.Log.LogInfo("[selftest] vr.597b " + line);
         return line;

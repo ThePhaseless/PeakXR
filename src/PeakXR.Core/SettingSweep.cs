@@ -29,7 +29,6 @@ public static class SettingSweep
         {
             case "Render.IncrementalGC":
                 return "restarts the game when changed";
-            case "UI.SeenRefusals":
             case "Guide.PracticeOffered":
             case "Guide.SetupDone":
                 return "player state";

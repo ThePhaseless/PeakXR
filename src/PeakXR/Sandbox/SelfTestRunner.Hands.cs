@@ -94,11 +94,11 @@ internal sealed partial class SelfTestRunner
             SecondHandSweepStep()
         );
         yield return HandStep("vr.633-hand-lag", 60f, HandLagStep());
-        // Restoring: it turns UI.ActionHints and UI.ActionHintText on, which go back after it.
-        // 100 s of checks with the two spool passes; the shot holds that run when it is chosen by name add about 50 s.
+        // Restoring: it turns UI.ActionHints and Interaction.RequireTwoHands on, which go back after it.
+        // About 140 s of checks; the shot holds that run when it is chosen by name add about 50 s.
         yield return Restoring(
             "vr.14c-second-grip-ring",
-            RingHolds ? 210f : 140f,
+            RingHolds ? 240f : 190f,
             SecondGripRingStep()
         );
         yield return HandStep(
@@ -106,11 +106,14 @@ internal sealed partial class SelfTestRunner
             60f,
             GripRingShotsStep("vr.14d-grip-ring-shots", "beach")
         );
+        // Restoring: it turns UI.ActionHints on, which goes back after it. Its last part stands at the campfire.
+        yield return Restoring("vr.14g-no-second-hand-hint", 110f, NoSecondHandHintStep());
+        yield return WarpBack();
         // Restoring: it turns Interaction.RequireTwoHands and UI.ActionHints on, which go back after it.
         yield return Restoring("vr.597-fore-grip", 300f, ForeGripStep());
         // Restoring: it turns UI.HeldItemGauges and UI.ActionHints on, which go back after it (#447).
         yield return Restoring("vr.597b-launcher-rings", 120f, LauncherRingsStep());
-        // Restoring: it turns UI.ActionHints and the use block on, which go back after it.
+        // Restoring: it turns the use block on, which goes back after it.
         yield return Restoring("vr.596-grip-choice", 450f, GripChoiceStep());
         // Restoring: it turns the use block on, which goes back after it, and closes any Book of Bones it opened.
         yield return Restoring("vr.598-book-grips", 420f, BookGripsStep());
@@ -487,7 +490,13 @@ internal sealed partial class SelfTestRunner
     const float EatReachItemBudget = 11f;
 
     /// <summary>Seconds <see cref="EatReach"/> may take: every food at two item scales.</summary>
-    const float EatReachBudget = 2f * 8 * EatReachItemBudget;
+    const float EatReachBudget = 2f * 8 * EatReachItemBudget + LowHandBudget;
+
+    /// <summary>Seconds <see cref="LowHandPull"/> adds to the one food that runs it.</summary>
+    const float LowHandBudget = 5f;
+
+    /// <summary>What <see cref="LowHandPull"/> saw, null until a food got into its state.</summary>
+    string lowHandNote;
 
     /// <summary>
     /// vr.12's second half (#229 review, #258): each food brought up the natural way, by the food itself, from the vr.504
@@ -513,6 +522,7 @@ internal sealed partial class SelfTestRunner
         var nearShort = new List<string>();
         var byEdge = new List<string>();
         int tried = 0;
+        lowHandNote = null;
         SelfTestInputPatch.BlockUse = true;
         // A vr.504 cut off by its time leaves this on: no vr.504 traces from these holds.
         sweepSampling = false;
@@ -533,7 +543,7 @@ internal sealed partial class SelfTestRunner
                     tried++;
                     yield return Guard(
                         EatReachItem(prefab, s, fails, nearShort, byEdge),
-                        Now + EatReachItemBudget,
+                        Now + EatReachItemBudget + (lowHandNote == null ? LowHandBudget : 0f),
                         e =>
                             fails.Add(
                                 F(
@@ -557,6 +567,12 @@ internal sealed partial class SelfTestRunner
         string tally = F(
             $"reach: {tried - fails.Count} of {tried} food holds ate with the middle at the mouth, or by their edge at the lips for the {byEdge.Count} too big for the hand rule ({HeadUseReach.FoodEnter:0.00} m){(byEdge.Count > 0 ? ": " + string.Join(", ", byEdge) : "")}; per food on the 'vr.12 reach' lines"
         );
+        if (lowHandNote != null)
+            tally += "; " + lowHandNote;
+        else if (!Setting("Interaction", "TriggerEats", false))
+            fails.Add(
+                "no food reached the mouth from a hand held too low, so 'Raise your hand' is unproven"
+            );
         // Flagged, not failed: the pass pose is the upper bound, the near-edge hold the open question (#229).
         if (nearShort.Count > 0)
             tally += F($"; near edge at the lips refused for {string.Join(", ", nearShort)}");
@@ -657,6 +673,8 @@ internal sealed partial class SelfTestRunner
                 fails.Add(chest);
             yield break;
         }
+        if (lowHandNote == null && !byEdge)
+            yield return LowHandPull(item, left, label, fails);
         // The big foods' boxes are at the lips already from the chest (14 of 16 holds latched the start pose's
         // 0.527 m): back the hand off along the line from the mouth until the near edge leaves them, at most to
         // arm's length, so the approach crosses the natural hold.
@@ -757,6 +775,88 @@ internal sealed partial class SelfTestRunner
             fails.Add(line);
         else if (nearRefused)
             nearShort.Add(label);
+    }
+
+    /// <summary>
+    /// The food at the mouth from a hand too low to eat (#229), told over the food that the hand has to come up. From the
+    /// chest-high hold the hand comes in to just past the eat's reach, inside <see cref="ReachNudge.Band"/>, and rests: the
+    /// plate comes on its own. Once that is gone, a trigger pull brings it back, and nothing is eaten, with the use let
+    /// through to the game. Does nothing for a food that is not at the mouth there.
+    /// </summary>
+    IEnumerator LowHandPull(Item item, bool left, string label, List<string> fails)
+    {
+        var rig = VRRig.Instance;
+        var chest = Script(left).Position;
+        var eyes = VRInput.HeadPosition;
+        const float Out = (HeadUseReach.FoodEnter + ReachNudge.Band) / 2f;
+        yield return MoveTrack(left, eyes + (chest - eyes).normalized * Out, 0.2f);
+        yield return null;
+        float gap = Interact.Physical.HeldGestures.OwnMouthGap(
+            rig.Hand(left),
+            left,
+            Interact.Physical.HeldGestures.OwnMouth(rig.Head)
+        );
+        float reach = Interact.Physical.HeldGestures.HandToEyes(left);
+        if (
+            gap > new MouthGesture().Radius
+            || reach <= HeadUseReach.FoodEnter
+            || reach >= ReachNudge.Band
+            || !Interact.Physical.ItemGestures.TriggerRefused(item)
+        )
+        {
+            yield return MoveTrack(left, chest, 0.2f);
+            yield break;
+        }
+        bool Told() =>
+            CoachPlate(left, out var plate)
+            && plate.Text == HintText.RaiseHand
+            && plate.Alpha > 0.5f
+            && Mathf.Min(
+                Vector3.Distance(plate.Anchor, item.transform.position),
+                Vector3.Distance(plate.Anchor, item.Center())
+            ) <= 0.1f;
+        string Seen() =>
+            CoachPlate(left, out var plate)
+                ? F(
+                    $"'{plate.Text.Replace('\n', '/')}' {Vector3.Distance(plate.Anchor, item.Center()):0.00} m from the food's middle"
+                )
+                : "no plate";
+        string what = F(
+            $"{label} {gap:0.00} m from the mouth, the hand {reach:0.000} m from the eyes"
+        );
+        yield return WaitFor(Told, SelfUseDwell.MouthDwell + 0.7f);
+        if (!Told())
+            fails.Add($"{what}: at rest, no 'Raise your hand' over the food ({Seen()})");
+        yield return WaitFor(() => !CoachPlate(left, out _), ReachNudge.Show + 0.5f);
+        yield return WaitFor(() => PhysicalInteraction.FistSettled(left), 1f);
+        UI.Affordances.Affordance.ResetGate();
+        bool told = false;
+        bool ate = false;
+        SelfTestInputPatch.BlockUse = false;
+        try
+        {
+            Script(left).TriggerTouch = true;
+            Script(left).Trigger = 1f;
+            for (float end = Now + 0.4f; Now < end && HeldItem() == item; )
+            {
+                yield return null;
+                told |= item != null && Told();
+                ate |= item == null || item.isUsingPrimary || item.castProgress > 0f;
+            }
+            ate |= HeldItem() != item;
+            if (!told || ate)
+                fails.Add(
+                    $"{what}: the trigger {(ate ? "ate it" : "brought no 'Raise your hand' over it")} ({Seen()})"
+                );
+        }
+        finally
+        {
+            Script(left).Trigger = 0f;
+            Script(left).TriggerTouch = false;
+            SelfTestInputPatch.BlockUse = true;
+        }
+        lowHandNote = $"'Raise your hand' over {what}, at rest and on the trigger, nothing eaten";
+        yield return MoveTrack(left, chest, 0.2f);
     }
 
     /// <summary>

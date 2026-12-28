@@ -109,6 +109,9 @@ internal static partial class WorldHolds
     private static readonly SkeletonSearch Skeletons = new();
     private static Skelleton bookTarget;
 
+    /// <summary>What the bones say while the book over them has to rest, made when <see cref="bookTarget"/> changes.</summary>
+    private static string bookText;
+
     /// <summary>The skeleton the book is held over this frame, for the self-test (vr.84).</summary>
     internal static Skelleton BookTarget => Book.Active ? bookTarget : null;
 
@@ -164,6 +167,10 @@ internal static partial class WorldHolds
         {
             Book.Reset();
             bookTarget = skeleton;
+            bookText =
+                skeleton != null
+                    ? HeldGestures.Coaching(skeleton.GetInteractionText(), HintText.HoldStill)
+                    : null;
         }
         if (skeleton == null)
             return;
@@ -186,10 +193,10 @@ internal static partial class WorldHolds
         // Skelleton.IsInteractible (Skelleton.cs:58-63): the book with uses left. A used-up one says nothing until its
         // still dwell completes, then gives its refusal once, so walking past it stays silent.
         bool uses = skeleton.IsInteractible(c);
-        // Until it starts, the rule of a use on your own body (HeldGestures) says what it takes, at the book hand.
+        // Until it starts, the rule of a use on your own body (HeldGestures) says what it takes, at the bones.
         if (uses && (Book.Settling || Book.NeedsStill))
         {
-            Affordance.Mark(left, bookPoint, DenyHint.At(bookPoint), "Hold still");
+            Affordance.Mark(left, bookPoint, DenyHint.At(skeleton.Center()), bookText);
             if (Book.Settling)
                 Affordance.Progress(left, Book.Fraction);
         }

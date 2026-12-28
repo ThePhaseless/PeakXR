@@ -11,7 +11,8 @@ namespace PeakXR.Interact.Physical;
 /// The grip already holds the game's interact on it (interact.physical's grab); this caps the game's own hold timer
 /// by how far the hand has risen since the grab (<see cref="LidLift"/>), through the <c>Interaction.DoInteraction</c>
 /// prefix. The open itself stays vanilla: <c>Interact_CastFinished</c> sends <c>OpenLuggageRPC</c>
-/// (Luggage.cs:243-247) and the lid animates on completion. A grip low on the case keeps the plain vanilla hold. The
+/// (Luggage.cs:243-247) and the lid animates on completion. A grip low on the case keeps the plain vanilla hold. A hand
+/// that stops while the timer waits for it is told to lift (<see cref="LidCoach"/>), in place of the case's own plate. The
 /// revival statue (<c>RespawnChest</c>, RespawnChest.cs:6) is a Luggage with no lid: it is touched instead
 /// (<see cref="RespawnStatue"/>).
 /// <para>Feel (WS-W8): a contact tick as the hand takes the lid edge, the progress ramp while the game's timer
@@ -40,29 +41,23 @@ internal static class LidGesture
     internal static bool GripOnLid(bool left) =>
         Grabbed[left ? 0 : 1] != null && OnLid[left ? 0 : 1];
 
-    /// <summary>Per hand: a low grip held long enough for the "grab the lid" hint.</summary>
-    private static readonly ContactDwell[] Low =
-    {
-        new()
-        {
-            Enter = 0f,
-            Exit = 0.5f,
-            Dwell = 0.5f,
-        },
-        new()
-        {
-            Enter = 0f,
-            Exit = 0.5f,
-            Dwell = 0.5f,
-        },
-    };
+    /// <summary>One for the case, not per hand: the higher hand lifts it.</summary>
+    private static readonly LidCoach Coach = new();
 
-    /// <summary>Height of the hint ring over the lid's lower face, along the case's up, above the low hand: on the
-    /// lid's edge. Tune against the prefabs in game.</summary>
+    /// <summary>The hand the hint stands at while it is on (0 left): two level hands do not swap it.</summary>
+    private static int coachHand;
+
+    /// <summary>When the hint was last asked for, for <see cref="target"/>.</summary>
+    private static int coachFrame = -10;
+
+    /// <summary>The game's timer had run as far as the lid lets it (<see cref="LidLift.Waits"/>), and when that was
+    /// read.</summary>
+    private static bool waits;
+    private static int waitsFrame = -10;
+
+    /// <summary>Height of the hint over the lid's lower face, along the case's up, at the hand: on the lid's edge. Tune
+    /// against the prefabs in game.</summary>
     internal const float LidEdgeUp = 0.1f;
-
-    /// <summary>Open time (<c>timeToOpen</c>, Luggage.cs:214) from which the low-grip hint is worth showing.</summary>
-    internal const float LowGripMinOpen = 1.5f;
 
     private static Luggage target;
     private static float fraction;
@@ -80,11 +75,23 @@ internal static class LidGesture
         }
         target = null;
         opening = null;
+        StopCoach();
     }
+
+    private static void StopCoach()
+    {
+        Coach.Reset();
+        coachFrame = waitsFrame = -10;
+    }
+
+    /// <summary>"Lift" stands on this case now, so its own plate and bar step aside.</summary>
+    internal static bool Coaching(Luggage lug) =>
+        ReferenceEquals(lug, target) && Time.frameCount - coachFrame <= 1;
 
     public static void Tick(ItemGesturesConfig cfg)
     {
         Opened();
+        var before = target;
         target = null;
         var rig = VRRig.Instance;
         if (!cfg.LiftLid || rig == null)
@@ -94,12 +101,12 @@ internal static class LidGesture
         }
         float left = Track(rig, 0);
         float right = Track(rig, 1);
-        LowGrip(rig, 0);
-        LowGrip(rig, 1);
         var lug =
             OnLid[0] ? Grabbed[0]
             : OnLid[1] ? Grabbed[1]
             : null;
+        if (!ReferenceEquals(lug, before))
+            StopCoach();
         if (lug == null)
             return;
         fraction = Mathf.Max(
@@ -109,6 +116,35 @@ internal static class LidGesture
         target = lug;
         frame = Time.frameCount;
         Feel(lug);
+        CoachLift(rig, left, right);
+    }
+
+    private static bool Lifts(int h) => OnLid[h] && ReferenceEquals(Grabbed[h], target);
+
+    /// <summary>"Lift" on the lid by the lifting hand. Its text is the message, so it is forced and asks for
+    /// <c>UI.ActionHints</c> itself; while it cannot draw, <see cref="Coaching"/> is false and the case keeps its bar.</summary>
+    private static void CoachLift(VRRig rig, float left, float right)
+    {
+        bool was = Coach.On;
+        // The hand's stillness is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
+        bool on = Coach.Update(
+            fraction < 1f,
+            waits && Time.frameCount - waitsFrame <= 1,
+            fraction * LiftHeight,
+            Time.unscaledDeltaTime
+        );
+        if (!on)
+            return;
+        if (!was || !Lifts(coachHand))
+            coachHand = Lifts(0) && (!Lifts(1) || left >= right) ? 0 : 1;
+        int h = coachHand;
+        var hand = rig.Hand(h == 0);
+        if (hand == null || !Affordance.Hints || !Affordance.MarkFree(h == 0))
+            return;
+        var up = CaseUp[h];
+        var lid = hand.position + up * (Face[h] + LidEdgeUp - Vector3.Dot(hand.position, up));
+        Affordance.Mark(h == 0, hand.position, DenyHint.At(lid), HintText.Lift, forceText: true);
+        coachFrame = Time.frameCount;
     }
 
     /// <summary>One hand's lift fraction of its grabbed lid, 0 when it holds none.</summary>
@@ -145,33 +181,6 @@ internal static class LidGesture
                 Affordance.Contact(left);
         }
         return OnLid[h] ? LidLift.Fraction(state.Position.y - StartY[h], LiftHeight) : 0f;
-    }
-
-    /// <summary>
-    /// A grip low on a closed case keeps the plain hold, but lifting the lid is the faster, physical way (WS-W8): held
-    /// for 0.5 s, it gets a teal coaching ring on the lid edge above the hand while the grip stays. A "would work" hint,
-    /// so only with <c>UI.ActionHints</c>.
-    /// </summary>
-    private static void LowGrip(VRRig rig, int h)
-    {
-        var lug = Grabbed[h];
-        // A quick case (LuggageSmall opens in 0.5 s, vr33) is open before the hint could help.
-        bool low =
-            lug != null
-            && !OnLid[h]
-            && Affordance.Hints
-            && Character.localCharacter != null
-            && lug.GetInteractTime(Character.localCharacter) >= LowGripMinOpen;
-        // The low grip's dwell is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
-        if (!Low[h].Update(low ? 0f : 1f, Time.unscaledDeltaTime))
-            return;
-        bool left = h == 0;
-        var hand = rig.Hand(left);
-        if (hand == null)
-            return;
-        var up = CaseUp[h];
-        var lid = hand.position + up * (Face[h] + LidEdgeUp - Vector3.Dot(hand.position, up));
-        Affordance.Mark(left, hand.position, DenyHint.At(lid));
     }
 
     private static readonly System.Collections.Generic.List<BoxCollider> Boxes = new();
@@ -265,6 +274,12 @@ internal static class LidGesture
             return;
         if (!ReferenceEquals(held, target) || Time.frameCount - frame > 1)
             return;
+        waits = LidLift.Waits(
+            interaction.currentInteractableHeldTime,
+            interaction.currentConstantInteractableTime,
+            fraction
+        );
+        waitsFrame = Time.frameCount;
         interaction.currentInteractableHeldTime = LidLift.CapHeldTime(
             interaction.currentInteractableHeldTime,
             interaction.currentConstantInteractableTime,

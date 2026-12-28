@@ -548,7 +548,13 @@ internal sealed class VRKeyboard : MonoBehaviour
         );
         if (reason == DenyReason.None)
             return true;
-        Affordance.DenyKept(left, keyPlates[index].transform.position, reason);
+        Affordance.DenyKept(
+            left,
+            keyPlates[index].transform.position,
+            reason,
+            default,
+            reason == DenyReason.PackFull ? HintText.KeyFieldFull : HintText.KeyRejected
+        );
         return false;
     }
 

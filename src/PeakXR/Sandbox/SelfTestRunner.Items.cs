@@ -30,7 +30,7 @@ internal sealed partial class SelfTestRunner
     {
         yield return ItemStep("vr.21-bugle", "Bugle", 25f, BugleStep);
         yield return ItemStep("vr.400-bugle-turned", "Bugle", 25f, BugleTurnedStep);
-        yield return ItemStep("vr.22-bandage", "Bandage", 30f, BandageStep);
+        yield return ItemStep("vr.22-bandage", "Bandage", 36f, BandageStep);
         yield return ItemStep("vr.22b-bandage-forearm", "Bandage", 30f, ForearmBandageStep);
         yield return ItemStep("vr.22c-bandage-body-steps", "Bandage", 30f, BandageBodyStepsStep);
         yield return ItemStep("vr.495-bandage-past-body", "Bandage", 90f, BandagePastBodyStep);
@@ -49,6 +49,8 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.24-lift-lid", 40f, LiftLidStep());
         yield return WarpBack();
+        yield return ItemStep("vr.26b-torch-approach", "Torch", 40f, TorchApproachStep);
+        yield return WarpBack();
         // Light first: it needs the campfire unlit. Cooking then uses the fire it lit (or lights it when vr.26 failed).
         yield return ItemStep("vr.252-flare-cap-pull", "Flare", 25f, FlareCapPullStep);
         yield return ItemStep("vr.26-light-with-flame", "Torch", 40f, LightStep);
@@ -64,14 +66,14 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.160-use-routes", 40f, UseRoutesStep());
         // Restoring: a timeout mid-step must not leave Avatar.ArmIK off (DaggerArmIkOff).
         yield return Restoring("vr.595-dagger-both-hands", 45f, DaggerBothHandsStep());
-        yield return ItemStep("vr.161-drink", "Antidote", 180f, DrinkStep);
+        yield return ItemStep("vr.161-drink", "Antidote", 200f, DrinkStep);
         yield return ItemStep("vr.162-build-not-at-mouth", "Checkpoint Flag", 20f, NotAtMouthStep);
         yield return ItemStep("vr.163-build", "Checkpoint Flag", 30f, BuildStep);
         yield return ItemStep("vr.164-commune-guard", "Cursed Skull", 25f, CommuneGuardStep);
         yield return Restoring("vr.164b-amulet-petrify", 60f, AmuletPetrifyStep());
         yield return WarpBack();
         yield return ItemStep("vr.165-read-cancel", "Book of Bones", 45f, ReadCancelStep);
-        yield return ItemStep("vr.166-eat-cancel", AppleFragment, 20f, EatCancelStep);
+        yield return ItemStep("vr.166-eat-cancel", AppleFragment, 30f, EatCancelStep);
         yield return HandStep("vr.167-secondary-deny", 20f, SecondaryDenyStep());
         yield return ItemStep("vr.168-shoot-hand", "RopeShooter", 30f, ShootHandStep);
         yield return HoldAimSteps();
@@ -1345,12 +1347,57 @@ internal sealed partial class SelfTestRunner
         yield return BandageHeld(
             prefab,
             forearm,
-            forearm ? "vr-22b-bandage-forearm" : "vr-22-bandage"
+            forearm ? "vr-22b-bandage-forearm" : "vr-22-bandage",
+            hintsOffFirst: !forearm
         );
     }
 
-    /// <summary>The body of vr.22 for the item already in hand.</summary>
-    IEnumerator BandageHeld(Item prefab, bool forearm, string shotName)
+    /// <summary>With <c>UI.ActionHints</c> off (put back after) the item rested at <paramref name="chest"/> starts its use
+    /// as ever, and the holding hand's coaching plate never shows. The hand then goes out until the cast is called off.
+    /// The held item's own plate is another setting's and is not judged.</summary>
+    IEnumerator PressWithHintsOff(Item item, bool left, Vector3 chest, Vector3 forward)
+    {
+        var hints = AffordanceFeature.ActionHints;
+        if (hints == null)
+            yield break;
+        bool was = hints.Value;
+        string shown = null;
+        bool started = false;
+        try
+        {
+            hints.Value = false;
+            var press = MoveTrack(left, chest, 0.6f);
+            bool moving = true;
+            for (float end = Now + 2.6f; Now < end && !started; )
+            {
+                moving = moving && press.MoveNext();
+                yield return null;
+                if (CoachPlate(left, out var plate))
+                    shown = plate.Text;
+                started = item != null && item.castProgress > 0f;
+            }
+            yield return MoveTrack(left, chest + forward * 0.4f, 0.3f);
+            yield return WaitFor(() => item == null || item.castProgress <= 0f, 1f);
+        }
+        finally
+        {
+            hints.Value = was;
+        }
+        if (shown != null)
+            Fail($"UI.ActionHints off, yet a plate reads '{shown.Replace('\n', '/')}'");
+        else if (!started)
+            Fail("UI.ActionHints off, and the item at rest on the chest started no use");
+        else if (item == null || item.castProgress > 0f)
+            Fail("setup: the use did not end with the hand 0.4 m out");
+    }
+
+    /// <summary>The <paramref name="left"/> hand's coaching plate or notice while it is drawn.</summary>
+    static bool CoachPlate(bool left, out HintView view) =>
+        HintPlates.TryView(left ? HintSlot.CoachLeft : HintSlot.CoachRight, out view);
+
+    /// <summary>The body of vr.22 for the item already in hand: while it rests before the cast, a plate over it says to hold
+    /// still. <paramref name="hintsOffFirst"/>: <see cref="PressWithHintsOff"/> before that.</summary>
+    IEnumerator BandageHeld(Item prefab, bool forearm, string shotName, bool hintsOffFirst = false)
     {
         var c = Character.localCharacter;
         var item = HeldItem();
@@ -1375,6 +1422,17 @@ internal sealed partial class SelfTestRunner
             Script(!left).Rotation = HandLook(forward, Vector3.up);
             chest = arm - forward * 0.17f;
         }
+        if (hintsOffFirst)
+        {
+            yield return PressWithHintsOff(item, left, chest, forward);
+            if (!stepOk)
+                yield break;
+        }
+        string asked = HeldGestures.Coaching(
+            LocalizedText.GetText(item.UIData.mainInteractPrompt),
+            HintText.HoldStill
+        );
+        bool told = !Affordance.Hints;
         yield return MoveTrack(left, chest, 0.6f);
         var rig = VRRig.Instance;
         float nearestTorso = float.MaxValue;
@@ -1406,6 +1464,10 @@ internal sealed partial class SelfTestRunner
                 break;
             if (float.IsNaN(startedAfter) && item.castProgress > 0f)
                 startedAfter = Now - rested;
+            told |=
+                CoachPlate(left, out var plate)
+                && plate.Text == asked
+                && Vector3.Distance(plate.Anchor, item.transform.position) <= 0.1f;
             if (drifting && item.castProgress < progress - 0.02f)
                 stopped ??= F($"the cast fell from {progress:0.00} to {item.castProgress:0.00}");
             progress = Mathf.Max(progress, item.castProgress);
@@ -1458,6 +1520,10 @@ internal sealed partial class SelfTestRunner
             Fail($"no use on the {(forearm ? "forearm" : "chest")}: " + note);
         else if (!forearm && !(startedAfter <= SlowestPressStart))
             Fail(F($"the press took over {SlowestPressStart:0.0} s to begin: ") + note);
+        else if (!told)
+            Fail(
+                $"no plate over the item said '{asked.Replace('\n', '/')}' before the use: " + note
+            );
         else if (drift != null && driftVoid != null)
             Fail("setup: " + driftVoid + "; " + note);
         else if (forearm && nearestTorso <= BandageChestExit)
@@ -1765,7 +1831,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.24: a grip on the top of the nearest closed suitcase holds the open timer at the lid
     /// (<c>Interaction.constantInteractableProgress</c>, Interaction.cs:57) while the hand stays still, and lifting
-    /// it opens the case (<c>Luggage.IsOpen</c>, Luggage.cs:37). The nearest closed case anywhere in the active
+    /// it opens the case (<c>Luggage.IsOpen</c>, Luggage.cs:37). The still hand is told to lift, the rising one is not.
+    /// The nearest closed case anywhere in the active
     /// segment: the daily map puts them anywhere, and the warp reaches any of them.</summary>
     IEnumerator LiftLidStep()
     {
@@ -1813,13 +1880,20 @@ internal sealed partial class SelfTestRunner
         // The lid's own open time (timeToOpen, Luggage.cs:214). Still long enough that a timer running without the
         // lift would pass the 0.15 progress limit below twice over.
         float openTime = GameTiming.InteractSeconds(lug, Character.localCharacter);
-        yield return Wait(Mathf.Max(1f, 0.3f * openTime));
+        bool hints = Affordance.Hints;
+        bool told = false;
+        yield return Sampled(
+            Wait(Mathf.Max(1f, 0.3f * openTime)),
+            () => told |= LiftPlate(left, out _)
+        );
         float still = interaction.constantInteractableProgress;
         yield return Shot("vr-24-lift-lid");
         var at = Script(left).Position;
         float rate = LidGesture.LiftHeight * 1.4f / Mathf.Max(0.5f, openTime);
         float end = Now + GameTiming.Budget(openTime, 1f);
         float lifted = 0f;
+        float risen = float.PositiveInfinity;
+        int late = 0;
         while (!lug.IsOpen && Now < end)
         {
             lifted = Mathf.Min(
@@ -1827,18 +1901,33 @@ internal sealed partial class SelfTestRunner
                 lifted + rate * Time.unscaledDeltaTime
             );
             SetHand(left, at + Vector3.up * lifted);
+            if (lifted >= LidCoach.EndRise && float.IsInfinity(risen))
+                risen = Now;
             yield return null;
+            if (Now - risen > PlateFadeOut && LiftPlate(left, out _))
+                late++;
         }
         yield return GripTo(left, 0f, 0.1f);
         var note =
-            $"{lug.name}: timeToOpen {openTime:0.0} s, progress with the hand still {still:0.00}, lifted {lifted:0.00} m, open {lug.IsOpen}";
+            $"{lug.name}: timeToOpen {openTime:0.0} s, progress with the hand still {still:0.00}, lifted {lifted:0.00} m, open {lug.IsOpen}, told to lift {told}";
         if (still > 0.15f)
             Fail("timer ran without a lift: " + note);
+        else if (hints && !told)
+            Fail("no \"Lift\" on the lid while the hand held it still: " + note);
+        else if (late > 0)
+            Fail($"\"Lift\" still showed on {late} frames of the lift: " + note);
         else if (!lug.IsOpen)
             Fail("lifting did not open it: " + note);
         else
             stepNote = note;
     }
+
+    /// <summary>A plate nobody asks for any more is gone by then: its 0.15 s fade and a few frames.</summary>
+    const float PlateFadeOut = 0.3f;
+
+    /// <summary>"Lift" is drawn at the <paramref name="left"/> hand (<see cref="LidGesture.Coaching"/>).</summary>
+    static bool LiftPlate(bool left, out HintView view) =>
+        CoachPlate(left, out view) && view.Text == HintText.Lift;
 
     /// <summary>The lid surface straight above the suitcase's centre (<c>Luggage.Center</c>, its renderers,
     /// Luggage.cs:147), just under it, from the case's own solid colliders. The bounds of all its colliders put the
@@ -1884,6 +1973,171 @@ internal sealed partial class SelfTestRunner
         it is Component comp && comp != null ? comp.name
         : it == null ? "nothing"
         : it.GetType().Name;
+
+    /// <summary>
+    /// vr.26b: a torch by an unlit campfire is told what it does there only while it comes closer (Core
+    /// <see cref="ApproachHint"/>). Brought in unlit, a plate on the fire says to light it first; lit there and rested 0.25 m
+    /// from the fire's light zone for 3 s, no plate and nothing red; brought closer, the plate says to hold the flame to it;
+    /// taken away, it goes. The flame never enters the zone, so the fire stays unlit.
+    /// </summary>
+    IEnumerator TorchApproachStep(Item torchPrefab)
+    {
+        if (!Affordance.Hints || !Setting("Interaction", "LightWithFlame", true))
+        {
+            stepSkip = "UI.ActionHints or Interaction.LightWithFlame is off";
+            yield break;
+        }
+        var fire = UnlitCampfire(_ => true, out var was);
+        if (fire == null)
+        {
+            stepSkip = "no campfire loaded";
+            yield break;
+        }
+        try
+        {
+            yield return TorchApproach(torchPrefab, fire);
+            if (stepOk && fire.state != Campfire.FireState.Off)
+                Fail($"{fire.name} changed to {fire.state}");
+        }
+        finally
+        {
+            RestoreFire(fire, was);
+        }
+    }
+
+    IEnumerator TorchApproach(Item torchPrefab, Campfire fire)
+    {
+        var c = Character.localCharacter;
+        var fireBase = ItemGestures.FireBase(fire);
+        // Room between the body and the zone for a torch that rests outside it.
+        yield return ApproachFire(fireBase, 1.5f);
+        yield return GiveAndHold(torchPrefab);
+        if (!stepOk)
+            yield break;
+        var torch = HeldItem();
+        bool left = LocalHold.ItemInLeftHand;
+        yield return GripForUse(left);
+        if (HandLights.IsLit(torch))
+        {
+            Fail($"setup: {torch.name} was handed over lit");
+            yield break;
+        }
+        var flame = FireGestures.FlamePoint(torch);
+        if (flame == null)
+            flame = torch.transform;
+        var outward = Flat(c.Center - fireBase);
+        Vector3 Outside(float metres) =>
+            fireBase + outward * (FireGestures.CampfireLightRadius + metres) + Vector3.up * 0.4f;
+        float Zone() => FireGestures.LightZoneDistance(fire, flame.position);
+        yield return StoopOver(Outside(0.15f), 0.6f);
+        LookAtPoint(fire.Center());
+        var notes = new List<string>();
+        string action = fire.GetInteractionText();
+
+        // The flame carried evenly to that far outside the zone, for as long as the plate is not up at full strength.
+        IEnumerator Bring(float metres, string want)
+        {
+            var from = flame.position;
+            string text = null;
+            bool told = false;
+            for (float start = Now; Now - start < 2f && !told; )
+            {
+                SteerBack(
+                    left,
+                    flame.position,
+                    Vector3.Lerp(from, Outside(metres), (Now - start) / 1.2f)
+                );
+                HoldInReach(left);
+                yield return null;
+                if (!CoachPlate(left, out var plate))
+                    continue;
+                text = plate.Text;
+                told =
+                    text == want
+                    && plate.Alpha > 0.5f
+                    && Vector3.Distance(plate.Anchor, fire.Center()) <= 0.1f;
+            }
+            string seen = F(
+                $"flame brought to {Zone():0.00} m from the zone: '{text?.Replace('\n', '/') ?? "no plate"}'"
+            );
+            notes.Add(seen);
+            if (!told)
+                Fail($"{seen}, not '{want.Replace('\n', '/')}' on the fire; {ReachNote()}");
+        }
+
+        IEnumerator Take(float metres)
+        {
+            var from = flame.position;
+            for (float start = Now; Now - start < 1f; )
+            {
+                SteerBack(
+                    left,
+                    flame.position,
+                    Vector3.Lerp(from, Outside(metres), (Now - start) / 0.7f)
+                );
+                HoldInReach(left);
+                yield return null;
+            }
+        }
+
+        yield return Take(0.45f);
+        yield return Bring(0.15f, HeldGestures.Coaching(action, HintText.LightFirst));
+        if (!stepOk)
+            yield break;
+        yield return Take(0.25f);
+        Script(left).Trigger = 1f;
+        yield return WaitFor(
+            () => HandLights.IsLit(torch),
+            GameTiming.Budget(GameTiming.UseSeconds(torch))
+        );
+        Script(left).Trigger = 0f;
+        yield return Wait(0.5f);
+        if (!HandLights.IsLit(torch))
+        {
+            Fail($"setup: {torch.name} did not light on its use");
+            yield break;
+        }
+        yield return WaitFor(() => !CoachPlate(left, out _), ApproachHint.StaySeconds + 0.3f);
+        float nearest = Zone(),
+            farthest = nearest;
+        string shown = null;
+        for (float end = Now + 3f; Now < end; )
+        {
+            yield return null;
+            nearest = Mathf.Min(nearest, Zone());
+            farthest = Mathf.Max(farthest, Zone());
+            if (CoachPlate(left, out var plate))
+                shown ??= $"plate '{plate.Text.Replace('\n', '/')}'";
+            else if (RefusalUp())
+                shown ??= "a red plate";
+            else if (
+                AffordanceRuntime.HoverDrawn(left, out var reason)
+                && reason != DenyReason.Coach
+            )
+                shown ??= $"a red {reason} ring";
+        }
+        string rest = F($"lit, at rest {nearest:0.00}-{farthest:0.00} m from the zone for 3 s");
+        notes.Add($"{rest}: {shown ?? "nothing"}");
+        if (nearest < 0.15f || farthest > 0.39f || farthest - nearest >= ApproachHint.Step)
+        {
+            Fail($"setup: the flame did not rest beside the fire: {notes[^1]}; {ReachNote()}");
+            yield break;
+        }
+        if (shown != null)
+        {
+            Fail(notes[^1]);
+            yield break;
+        }
+        yield return Bring(0.14f, HeldGestures.Coaching(action, HintText.HoldFlame));
+        if (!stepOk)
+            yield break;
+        yield return Take(0.45f);
+        yield return WaitFor(() => !CoachPlate(left, out _), PlateFadeOut);
+        if (CoachPlate(left, out _))
+            Fail(F($"the plate stays with the flame taken {Zone():0.00} m from the zone"));
+        else
+            stepNote = string.Join("; ", notes) + "; taken away, it went";
+    }
 
     /// <summary>vr.26: a held torch, lit with its trigger, held to an unlit campfire runs the game's light hold on it
     /// (<c>Interaction.currentHeldInteractible</c>, Interaction.cs:121) for its <c>GetInteractTime</c> (Campfire.cs:441)
@@ -3391,9 +3645,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Food or drink held at rest, away from the mouth, and the trigger squeezed: with <c>Interaction.TriggerEats</c>
-    /// off (the default) it is not eaten (no cast: <c>Item.isUsingPrimary</c>, Item.cs:849-855) and the hand gets the
-    /// coaching ring at the mouth (Coach: one tick, no bell, no tint; HeldGestures.MouthHint). With the
-    /// setting on, nothing is checked here. Sets <see cref="mouthTriggerNote"/>.
+    /// off (the default) it is not eaten (no cast: <c>Item.isUsingPrimary</c>, Item.cs:849-855), the hand gets one tick and
+    /// the item's own plate comes back and says to hold it at the mouth (HeldGestures.MouthHint); nothing is drawn at the
+    /// mouth. With the setting on, nothing is checked here. Sets <see cref="mouthTriggerNote"/>.
     /// </summary>
     IEnumerator TriggerAwayFromMouth(Item item, bool left)
     {
@@ -3405,33 +3659,70 @@ internal sealed partial class SelfTestRunner
         // A player looks at the hand they squeeze (vr56: the ring drew 41 degrees off a level view).
         LookAtHand(left);
         yield return GlanceSettled(1f);
+        // The plate the item came with goes first, or it would pass for this one.
+        yield return WaitFor(() => !HeldPlate(out _), HeldHint.GiveUpSeconds + 0.5f);
+        if (HeldPlate(out _))
+        {
+            Fail("setup: the held item's plate never went");
+            yield break;
+        }
         Affordance.ResetGate();
         float mark = CueMark();
         bool cast = false;
         Script(left).TriggerTouch = true;
         Script(left).Trigger = 1f;
+        string reads = null;
+        bool over = false;
+        string atMouth = null;
         float end = Now + 0.6f;
         while (Now < end)
         {
             cast |= item != null && (item.isUsingPrimary || item.castProgress > 0f);
             yield return null;
+            if (item != null && HeldPlate(out var plate))
+            {
+                reads = plate.Text;
+                over |=
+                    Array.IndexOf(reads.Split('\n'), "hold it at your mouth") > 0
+                    && Vector3.Distance(plate.Anchor, item.Center()) <= 0.1f;
+            }
+            atMouth ??= DrawnAtMouth();
         }
-        yield return ExpectCue(left, DenyReason.Coach, mark);
-        string cue = cueNote;
+        bool tick = CueLog.Capture.Hand(left).PulseAt >= mark;
         Script(left).Trigger = 0f;
         Script(left).TriggerTouch = false;
-        // The coaching ring fades on its own: the caller's next phase marks its quiet window after it is gone
-        // (vr56: vr.161's ExpectNoCue saw the old ring still drawn). Captured every frame it shows, red or teal.
-        float fadeEnd = Now + 4f;
-        while (Now < fadeEnd && CueMark() - CueLog.Capture.Hand(left).RingAt < 0.1f)
-            yield return null;
         yield return Wait(0.3f);
         Affordance.ResetGate();
-        if (!stepOk)
-            yield break;
-        mouthTriggerNote = $"trigger away from the mouth: cast {cast}, {cue}";
+        mouthTriggerNote =
+            $"trigger away from the mouth: cast {cast}, tick {tick}, plate over the item '{reads?.Replace('\n', '/') ?? "none"}'";
         if (cast)
             Fail("the trigger ate it away from the mouth: " + mouthTriggerNote);
+        else if (atMouth != null)
+            Fail($"{atMouth} is drawn at the mouth: " + mouthTriggerNote);
+        else if (!over || !tick)
+            Fail("the item did not say to hold it at the mouth: " + mouthTriggerNote);
+    }
+
+    /// <summary>What stands within 0.2 m of the player's mouth, a plate, what it is about or a hover's ring; or null.</summary>
+    static string DrawnAtMouth()
+    {
+        var mouth = HeldGestures.OwnMouth(VRRig.Instance.Head);
+        for (var slot = HintSlot.RefusalLeft; slot <= HintSlot.Held; slot++)
+            if (
+                HintPlates.TryView(slot, out var view)
+                && (
+                    Vector3.Distance(view.Centre, mouth) < 0.2f
+                    || Vector3.Distance(view.Anchor, mouth) < 0.2f
+                )
+            )
+                return $"the {slot} plate";
+        for (int h = 0; h < 2; h++)
+            if (
+                AffordanceRuntime.HoverDrawn(h == 0, out var reason, out var ring)
+                && Vector3.Distance(ring, mouth) < 0.2f
+            )
+                return $"a {reason} ring";
+        return null;
     }
 
     /// <summary>The mouth point interact.physical routes eating to, in tracking space (<see cref="MouthGesture"/>).</summary>
@@ -4126,8 +4417,8 @@ internal sealed partial class SelfTestRunner
         }
         yield return GripTo(left, 1f, 0.1f);
         HeadFrame(out var head, out var forward, out _);
-        // Held out as a player aims, 0.45 m ahead: at 0.3 m the cue lifted 0.1 m over the hand read 25-26 deg off it
-        // (runs 65-66, CueLayout.MaxOffDegrees 25).
+        // Held out as a player aims, 0.45 m ahead: nearer, the plate over the item reads too far off the hand
+        // (CueLayout.MaxOffDegrees).
         SetHand(left, head + forward * 0.45f + Vector3.down * 0.15f);
         yield return AimHeld(c, left, SkyPitches, SkyYaws, () => OpenSky(true));
         if (!aimFound)

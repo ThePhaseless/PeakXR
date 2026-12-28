@@ -136,7 +136,12 @@ internal sealed class SocialHands : IGripExtension
                 ctx.Left,
                 at,
                 refusal,
-                refusal == DenyReason.HandsFull ? DenyHint.OtherHand(ctx.Left) : default
+                refusal == DenyReason.HandsFull ? DenyHint.OtherHand(ctx.Left) : default,
+                null,
+                // Only a worn pack has an angle here.
+                refusal == DenyReason.WrongAngle
+                    ? HintText.PackFromBehind
+                    : null
             );
             return;
         }
@@ -1417,7 +1422,7 @@ internal sealed class SocialHands : IGripExtension
                         HandAt(h == 0, c.Center),
                         DenyReason.NotNow,
                         default,
-                        "Open your hands first"
+                        HintText.GiveUpFistsClosed
                     );
             }
             else if (askTriggers)
@@ -1432,8 +1437,7 @@ internal sealed class SocialHands : IGripExtension
                         at,
                         DenyReason.Coach,
                         DenyHint.At(at),
-                        GiveUpHold.TriggersHint,
-                        forceText: true
+                        GiveUpHold.TriggersHint
                     );
                 }
             }
@@ -1517,11 +1521,28 @@ internal sealed class SocialHands : IGripExtension
         if (carryAlone[h] < 0.6f || rig == null || rig.Head == null)
             return;
         var spot = who.Center + rig.Head.right * (h == 0 ? 0.22f : -0.22f);
-        // Once per grip, once shown: latched until this hand stops being the only one on them. A ring the cue budget
+        if (carryText == null || carryTextFor != who)
+        {
+            carryTextFor = who;
+            carryText =
+                $"{LocalizedText.GetText("CARRY").Replace("#", who.characterName)}\n{HintText.TakeHold}";
+        }
+        // Once per grip, once shown: latched until this hand stops being the only one on them. A plate the cue budget
         // held back (another hand's refusal, a recent coach) is asked again next frame.
-        if (Affordance.Inform(h != 0, spot, DenyReason.Coach, DenyHint.At(spot)))
+        if (
+            Affordance.Inform(
+                h != 0,
+                spot,
+                DenyReason.Coach,
+                DenyHint.At(spot),
+                Affordance.Hints ? carryText : null
+            )
+        )
             carryAlone[h] = float.NegativeInfinity;
     }
+
+    private string carryText;
+    private Character carryTextFor;
 
     private IInteractible ActiveInteract(SocialConfig cfg, int h)
     {
@@ -1682,9 +1703,10 @@ internal sealed class SocialHands : IGripExtension
     /// Feed or heal as a hand-over (<see cref="HandOver"/>, #415): the item held out to a friend's drawn mouth, or a healing
     /// item to their chest (<see cref="Spot"/>), for <see cref="HandOver.Dwell"/>, or the holding hand's trigger pressed
     /// there or with that hand aimed at them within the game's reach, holds the game's use-on-friend
-    /// (Item.StartUseSecondary, Item.cs:977, its cast and ring). A teal ring stands on the spot and fills; no ring, no
-    /// feed, but for a trigger pressed at the player's own slot or pack (<see cref="HandOver.Yield"/>): its ring comes with
-    /// the press.
+    /// (Item.StartUseSecondary, Item.cs:977, its cast and ring). A plate over the spot says so and fills
+    /// (<see cref="HintSlot.Friend"/>), whatever <c>UI.ActionHints</c> says, but only when the item is held out, its trigger
+    /// would otherwise use it on the player, or the use has begun (<see cref="FriendHint"/>): food at rest beside a friend,
+    /// or only pointed at them, says nothing.
     /// <list type="bullet">
     /// <item>The item is measured where the controller holds it, and the friend is the one the player looks at
     /// (<see cref="FriendChoice"/>), or the one the holding hand aims at.</item>
@@ -1846,6 +1868,8 @@ internal sealed class SocialHands : IGripExtension
         FeedState = state;
         var spot = Spot(who, chest);
         float gap = FeedGap(item, spot);
+        // Held out to them, not to another friend while the hand aims at this one.
+        bool shown = FriendHint.Shows(state, held == who && offered, OwnTrigger(item));
         if (!feedVisit.Open)
             feedVisitItem = item.name;
         feedVisit.Note(
@@ -1853,6 +1877,7 @@ internal sealed class SocialHands : IGripExtension
             held == who,
             aimed == who,
             offered || applying,
+            shown,
             trigger,
             handStill,
             onOwnSlot,
@@ -1871,6 +1896,8 @@ internal sealed class SocialHands : IGripExtension
         switch (state)
         {
             case HandOverState.Hint:
+                if (!shown)
+                    return false;
                 // An item outside its own feed window (the dagger from the front) warns before the trigger: the Raycasts
                 // postfix says so only once it is pressed.
                 if (
@@ -1881,39 +1908,74 @@ internal sealed class SocialHands : IGripExtension
                 )
                 {
                     ParityFeedback.Denied(left, spot, ParityFeedback.WrongAngle);
-                    Affordance.Hover(left, spot, DenyReason.WrongAngle);
+                    Affordance.Hover(
+                        left,
+                        spot,
+                        DenyReason.WrongAngle,
+                        text: ParityFeedback.SideText(item),
+                        say: true
+                    );
                     return false;
                 }
-                // A red warning, not the teal ring.
+                // A red warning, not the navy plate.
                 if (petrifies)
                 {
-                    Affordance.Hover(left, spot, DenyReason.WouldPetrify, DenyHint.At(spot));
+                    Affordance.Hover(
+                        left,
+                        spot,
+                        DenyReason.WouldPetrify,
+                        DenyHint.At(spot),
+                        HintText.FeedPetrifies,
+                        say: true
+                    );
                     return false;
                 }
-                Affordance.Goal(left, spot, handOver.Fill(0f, item.totalSecondaryUsingTime));
+                FriendPlate(item, who, spot, 0f);
                 return false;
             case HandOverState.Refuse:
                 if (behind)
-                    Affordance.DenyAtHand(left, DenyReason.WrongAngle, DenyHint.At(spot), item);
+                    Affordance.DenyAtHand(
+                        left,
+                        DenyReason.WrongAngle,
+                        DenyHint.At(spot),
+                        item,
+                        ParityFeedback.SideText(item)
+                    );
                 else
                     Affordance.Deny(left, item.Center(), DenyReason.CantUse, default, item);
                 return false;
             case HandOverState.Apply:
-                // One fill over the hold and the game's cast, whose own ring at the hand runs too.
-                Affordance.Goal(
-                    left,
-                    spot,
-                    handOver.Fill(
-                        item.isUsingSecondary ? item.castProgress : 0f,
-                        item.totalSecondaryUsingTime
-                    )
-                );
+                FriendPlate(item, who, spot, item.isUsingSecondary ? item.castProgress : 0f);
                 LogApplied(who, item, left, gap, held == who, feederSpeed, friendSpeed);
                 return FeedTarget != null;
             default:
                 return false;
         }
     }
+
+    /// <summary>The friend's plate this frame: the game's own words for the item on them, and how to give it. Once the hold
+    /// or the cast fills, one bar runs over both.</summary>
+    private void FriendPlate(Item item, Character who, Vector3 spot, float cast)
+    {
+        var key = (item, who, handOver.SqueezeOnly);
+        if (friendText == null || key != friendTextFor)
+        {
+            friendTextFor = key;
+            friendText =
+                $"{who.refs.interactible.GetItemPrompt(item)}\n{(handOver.SqueezeOnly ? HintText.GiveTrigger : HintText.GiveHold)}";
+        }
+        float fill = handOver.Fill(cast, item.totalSecondaryUsingTime);
+        HintPlates.Show(
+            HintSlot.Friend,
+            friendText,
+            spot,
+            HintPlates.SpotRadius,
+            fill > 0f ? fill : -1f
+        );
+    }
+
+    private string friendText;
+    private (Item Item, Character Friend, bool SqueezeOnly) friendTextFor;
 
     /// <summary>The friend the item is held out to (<see cref="FriendChoice"/>): they are in view and the item is in their
     /// zone, nearer their mouth than your own. Sets <see cref="offered"/>, and <see cref="OffersFood"/> and

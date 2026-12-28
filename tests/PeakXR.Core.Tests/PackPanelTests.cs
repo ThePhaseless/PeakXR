@@ -749,6 +749,7 @@ public class PackPanelTests
     public void Wear_ABackTaken_SaysSoNotPocketsFull()
     {
         Assert.Equal("Wearing a pack", DenyText.Label(DenyReason.BackTaken));
+        Assert.Equal("Take your pack off first", DenyText.Hint(DenyReason.BackTaken));
         Assert.NotEqual(
             DenyText.Label(DenyReason.PocketsFull),
             DenyText.Label(DenyReason.BackTaken)

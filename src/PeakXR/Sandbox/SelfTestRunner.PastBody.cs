@@ -23,7 +23,7 @@ internal sealed partial class SelfTestRunner
     /// rests on the chest, it waits for the hand to move. Held just under the belt, the item itself on the body and
     /// the hand not counting, it starts nothing. Carried from there, across the belly (hand and item in the press zone for
     /// longer than the dwell, at either speed) to each belt position, rested there and let go: no cast starts, nothing is spent, and
-    /// it is stowed and drawn again there (#444). Then it shakes at the edge of its own slot (<see cref="ShakeAtSlotEdge"/>, #324), and a cast started on the chest and carried on to the slot stops there and stows. Then
+    /// it is stowed and drawn again there (#444); at a hand's speed no plate asks it to hold still. Then it shakes at the edge of its own slot (<see cref="ShakeAtSlotEdge"/>, #324), and a cast started on the chest and carried on to the slot stops there and stows. Then
     /// drawn and lifted straight up to the chest, held still, it heals (<see cref="BandageHeld"/>).
     /// </summary>
     IEnumerator BandagePastBodyStep(Item prefab)
@@ -93,8 +93,11 @@ internal sealed partial class SelfTestRunner
                 float cast = 0f;
                 float inZone = 0f;
                 float atSlot = 0f;
+                string coached = null;
                 void SampleCast()
                 {
+                    if (CoachPlate(left, out var plate))
+                        coached = plate.Text;
                     if (item != null)
                         cast = Mathf.Max(cast, item.isUsingPrimary ? 1e-3f : 0f, item.castProgress);
                 }
@@ -152,6 +155,12 @@ internal sealed partial class SelfTestRunner
                 if (inZone < SelfUseDwell.BodyDwell)
                 {
                     Fail("the hand barely met the press zone, so this proves nothing: " + at);
+                    yield break;
+                }
+                // A slow hand on the body past NudgeAfter is told to rest, rightly.
+                if (coached != null && speed == CarryFast && inZone < SelfUseDwell.NudgeAfter)
+                {
+                    Fail($"carried past the body, a plate reads '{coached}': " + at);
                     yield break;
                 }
                 if (cast > 0f)

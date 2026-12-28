@@ -7,7 +7,7 @@ namespace PeakXR.UI.Spatial;
 
 /// <summary>
 /// ui.spatial: HUD parts that mean something about a place in the world go to that place in VR. The interact prompt
-/// floats at the target, item prompts sit beside the controller buttons, the biome title and "fog rises" banners are
+/// is a plate at the target, item prompts are one over the held item, the biome title and "fog rises" banners are
 /// head-locked cards over everything, the rope length and item fuel ride on the held item, and while spectating the friend's name,
 /// status bar and items surround them. Nothing is patched: the game keeps driving its own widgets, which are only
 /// carried out of the HUD panel (<see cref="SpatialBox"/>) and put back when VR or a setting stops.
@@ -24,6 +24,7 @@ public sealed class SpatialFeature : Feature
     protected internal override void Install()
     {
         Settings = SpatialSettings.Bind(Plugin.Settings);
+        ConfigMigration.FromOldDefault(Settings.TargetNames, false);
         GripGlow.GameLit = GameMember.Delegate<Func<GUIManager, IInteractible>>(
             typeof(GUIManager),
             "get_currentInteractable"
@@ -37,7 +38,7 @@ internal sealed class SpatialSettings
 {
     public ConfigEntry<bool> TargetPrompt,
         TargetNames,
-        ButtonLabels,
+        HeldHints,
         WorldBanners,
         HeldItemGauges,
         SpectateOnPlayer,
@@ -53,13 +54,13 @@ internal sealed class SpatialSettings
                 ui,
                 "TargetPrompt",
                 true,
-                "The interact prompt and a held interaction's progress ring float at the thing you point at."
+                "What you can act on says what it does and how, with a bar while you hold; off, the game's prompt and ring are on the HUD."
             ),
             TargetNames = cfg.Bind(
                 ui,
                 "TargetNames",
-                false,
-                "Show the name of the item or object you are about to pick up or use; off, it just glows."
+                true,
+                "Show the name of the item you are about to pick up; off, it just glows."
             ),
             ColorBlindNames = cfg.Bind(
                 ui,
@@ -67,11 +68,11 @@ internal sealed class SpatialSettings
                 Core.ColorBlindNames.FollowGame,
                 "Name items that differ only by colour, such as berries. FollowGame: while the game's colour-blind mode is on."
             ),
-            ButtonLabels = cfg.Bind(
+            HeldHints = cfg.Bind(
                 ui,
                 "ButtonLabels",
                 true,
-                "A held item's prompts show as labels beside your controller buttons when you draw it or look at your hand."
+                "Over an item you just took: what it does and how, for a few seconds, then a bar while you use it; off, the game's prompts and ring are on the HUD."
             ),
             WorldBanners = cfg.Bind(
                 ui,

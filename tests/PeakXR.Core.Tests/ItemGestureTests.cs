@@ -301,6 +301,15 @@ public class LidLiftTests
         Assert.True(after <= 1e-5f && after < total);
     }
 
+    [Theory]
+    [InlineData(0f, 0f, true)]
+    [InlineData(1.0f, 0.5f, false)]
+    [InlineData(2.7f, 0.5f, false)]
+    [InlineData(2.8f, 0.5f, true)]
+    [InlineData(3.0f, 0.5f, true)]
+    public void Waits_OnceTheTimerIsAtWhatTheLiftAllows(float held, float fraction, bool waits) =>
+        Assert.Equal(waits, LidLift.Waits(held, 6f, fraction));
+
     [Fact]
     public void CapHeldTime_NeverCompletesShortOfFullLift()
     {
