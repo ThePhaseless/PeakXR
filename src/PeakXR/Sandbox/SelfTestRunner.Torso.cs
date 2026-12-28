@@ -74,6 +74,10 @@ internal sealed partial class SelfTestRunner
         Vector3 footL0;
         Vector3 footR0;
         bool feet0;
+        float footL;
+        float footR;
+        float slipAt;
+        float began;
         float lastT = float.NaN;
         bool lastLocked;
 
@@ -102,7 +106,9 @@ internal sealed partial class SelfTestRunner
                     0;
             SlotSeen = -1;
             OffWhy = WrongWhy = null;
-            FeetMost = 0f;
+            FeetMost = footL = footR = 0f;
+            slipAt = float.NaN;
+            began = Now;
             feet0 = FeetOf(c, out footL0, out footR0);
             lastT = T0;
             lastLocked = AvatarPatches.BodyFacing.LookDownLocked;
@@ -117,10 +123,15 @@ internal sealed partial class SelfTestRunner
             if (!feet0 || !FeetOf(c, out var fl, out var fr))
                 FeetMost = float.PositiveInfinity;
             else
-                FeetMost = Mathf.Max(
-                    FeetMost,
-                    Mathf.Max(LevelOf(fl - footL0), LevelOf(fr - footR0))
-                );
+            {
+                footL = Mathf.Max(footL, LevelOf(fl - footL0));
+                footR = Mathf.Max(footR, LevelOf(fr - footR0));
+                float most = Mathf.Max(footL, footR);
+                // A step whose feet could not be read keeps the span at infinity.
+                FeetMost = Mathf.Max(FeetMost, most);
+                if (float.IsNaN(slipAt) && most > 0.01f)
+                    slipAt = Now - began;
+            }
             bool locked = AvatarPatches.BodyFacing.LookDownLocked;
             string why = AvatarPatches.BodyFacing.LookDownWhy;
             bool pushing = LocomotionInput.StancePushing;
@@ -194,6 +205,13 @@ internal sealed partial class SelfTestRunner
         public string Slots() =>
             F(
                 $"a hand in a body slot on {InSlot}/{Steps} steps (L {InSlotL}, R {InSlotR}, game slot {SlotSeen}), the chest frozen on {Frozen}"
+            );
+
+        /// <summary>Which foot moved, how far, and when it first passed half the 0.02 m limit (#183: a rare slip with
+        /// no known trigger).</summary>
+        public string Feet() =>
+            F(
+                $"left foot {footL:0.000} m, right {footR:0.000} m{(float.IsNaN(slipAt) ? "" : F($", past 0.01 m {slipAt:0.00} s in"))}"
             );
     }
 

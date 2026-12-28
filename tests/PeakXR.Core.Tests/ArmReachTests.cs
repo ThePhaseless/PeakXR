@@ -407,7 +407,7 @@ public class ArmReachTests
         Assert.Equal(0f, ArmReach.HeldShiftWeight(true, 1f, true, 1f));
         // Let go: it comes back with the handoff ease.
         Assert.Equal(0.4f, ArmReach.HeldShiftWeight(false, 0f, false, 0.4f));
-        // Two hands held but not joined (an aimed launcher): none, as before.
+        // Two hands held but not joined (a join the hold refused): none.
         Assert.Equal(0f, ArmReach.HeldShiftWeight(false, 0f, true, 1f));
     }
 

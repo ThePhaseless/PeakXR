@@ -1,12 +1,12 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Peak;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.VR;
-using Photon.Pun;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -14,14 +14,13 @@ using UnityEngine.Rendering.Universal;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// <c>vr.508b-amulet-glow-shimmer</c> (#436, an amulet's glow switching on and off): reads both eyes on an amulet's
-/// glow and, where the level has one, an amulet statue, with the head still and then turning, as shipped, with
-/// <c>Render.SharedEyeCulling</c> off and with the resident drawer's GPU occlusion culling off. The game's logic never
-/// toggles the glow (AmuletBase.oneWayUse skips OnGemVisualsUpdated, AmuletBase.cs:101-107): a real on/off is render-side
-/// or authored. The amulet's glow is two particle systems (AmuletGlow on Particles/Lit, AmuletGlow2 on
-/// FuckassAdditive), neither eye-keyed in the shader inventory; the statue (AmuletSpawner_*) adds flames on
-/// GD/FireParticle, whose distortion noise is keyed to the eye (FireSmall_Belltower, _Distortion 0.4), so its region is
-/// read on its own. Each renderer is logged with its shader and whether the inventory marks it eye-keyed.
+/// <c>vr.508b-amulet-glow-shimmer</c> (#436, an amulet's glow switching on and off): reads both eyes on what plays on
+/// the level's amulet statue, with the head still and then turning, as shipped, with <c>Render.SharedEyeCulling</c> off
+/// and with the resident drawer's GPU occlusion culling off. The statue (AmuletSpawner_*) always shows its flames on
+/// GD/FireParticle, whose distortion noise is keyed to the eye (FireSmall_Belltower, _Distortion 0.4), and its ghost-fire
+/// glow. AmuletGlow and AmuletGlow2 are a burst played when an amulet is activated, so they are read only while they
+/// play, and no amulet is spawned: at rest it draws no glow. Each renderer is logged with its shader and whether the
+/// inventory marks it eye-keyed.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -32,6 +31,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>A grid pixel is the glow's when switching the glow off moves its luma by more than this.</summary>
     const float GlowMaskStep = 6f;
+
+    /// <summary>Stands before the statue the step warps to before it gives up.</summary>
+    const int GlowStandTries = 4;
+
+    /// <summary>Room (m) round a flame's origin: the mask box's margin, and how near it a sight line may end.</summary>
+    const float FireRoom = 0.5f;
 
     /// <summary>Shaders the eye-diff inventory (2026-12-21) found keyed to the eye position or the screen (HIGH and
     /// MEDIUM, plus SmokeParticle, see <see cref="EyeKeyed"/>): their pattern differs per eye and moves with the head.</summary>
@@ -79,105 +84,193 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string> { avatar };
 
-        // Every amulet prefab's renderers; the first is spawned 1.5 m ahead at eye height less 0.4 m and held still.
-        Item first = null;
+        // Every amulet prefab's renderers, for the log only.
         foreach (var item in SandboxActions.Items)
         {
             if (item == null || item.GetComponentInChildren<AmuletBase>(true) == null)
                 continue;
-            if (first == null)
-                first = item;
             Plugin.Log.LogInfo(
                 $"[selftest] {AmuletGlowId}: inventory {item.name}: {GlowInventory(item.gameObject)}"
             );
         }
-        if (first == null)
-        {
-            stepSkip = "no amulet prefab (AmuletBase) in the item database";
-            yield break;
-        }
-        var head = rig.Head;
-        var spot = head.position + Flat(head.forward) * 1.5f - Vector3.up * 0.4f;
-        if (!SandboxActions.SpawnItemAt(first, spot))
-        {
-            SetupSkip($"could not spawn {first.name}");
-            yield break;
-        }
-        var go = SandboxActions.LastSpawned;
-        OnRestore(() =>
-        {
-            if (go != null)
-                PhotonNetwork.Destroy(go);
-        });
-        yield return null;
-        var spawnedItem = go != null ? go.GetComponent<Item>() : null;
-        if (spawnedItem != null && spawnedItem.rig != null)
-        {
-            spawnedItem.rig.isKinematic = true;
-            spawnedItem.transform.position = spot;
-            Physics.SyncTransforms();
-        }
-        // The particles warm up and the eye model settles.
-        yield return Wait(1.5f);
-        yield return EyesSettled();
-        if (!stepOk)
-            yield break;
-        yield return GlowTarget(cam, display, first.name, go, fails, notes);
-
-        // An amulet statue, where the level has one: the player saw "that funny totem" with a shimmer round it.
+        // The player saw "that funny totem" with a shimmer round it.
         var statue = Nearest<PropSpawner_AmuletStatues>(
             c.Center,
             s => s.transform.childCount > 0 && s.transform.GetChild(0).gameObject.activeInHierarchy
         );
         if (statue == null)
-            notes.Add(
-                "no amulet statue (PropSpawner_AmuletStatues) in this level: statue not read (the AmuletSpawner_* prefabs ship in sharedassets4)"
-            );
-        else if (stepOk)
         {
-            var root = statue.transform.GetChild(0).gameObject;
-            Plugin.Log.LogInfo(
-                $"[selftest] {AmuletGlowId}: inventory statue {root.name} at {root.transform.position}: {GlowInventory(root)}"
-            );
-            var centre = RendererBounds(root.GetComponentsInChildren<Renderer>()).center;
-            yield return WarpFacing(centre, 1.5f);
-            yield return EyesSettled();
-            if (stepOk)
-                yield return GlowTarget(cam, display, "statue " + root.name, root, fails, notes);
+            stepSkip = "no amulet statue (PropSpawner_AmuletStatues) in this level";
+            yield break;
         }
+        var root = statue.transform.GetChild(0).gameObject;
+        Plugin.Log.LogInfo(
+            $"[selftest] {AmuletGlowId}: inventory statue {root.name} at {root.transform.position}: {GlowInventory(root)}"
+        );
+        // By the origins of what plays: particle bounds are the world's origin or 31-61 m wide, and the statue's meshes
+        // make a box some 15 m wide, which put the stand 12.7 m out in the air over a slope.
+        var fires = new List<Vector3>();
+        foreach (var ps in root.GetComponentsInChildren<ParticleSystem>())
+            if (ps.isPlaying)
+                fires.Add(ps.transform.position);
+        if (fires.Count == 0)
+        {
+            SetupSkip($"statue {root.name}: no particle system is playing");
+            yield break;
+        }
+        var box = new Bounds(fires[0], Vector3.zero);
+        foreach (var at in fires)
+            box.Encapsulate(at);
+        // Room for the flames, 0.5 m a side.
+        box.Expand(2f * FireRoom);
+        var stands = StandsBefore(box, fires, rig.Head.position.y - Feet(c).y, out string why);
+        bool placed = false;
+        for (int i = 0; i < stands.Count && i < GlowStandTries && !placed; i++)
+        {
+            yield return WarpTo(stands[i]);
+            yield return TurnToward(box.center, "amulet statue");
+            // A ray that starts inside a concave mesh reports nothing, so the landing decides (#54).
+            float rise = Feet(c).y - stands[i].y;
+            string problem =
+                Mathf.Abs(rise) > 0.3f
+                    ? F($"landed {rise:0.00} m off its ground")
+                    : ViewProblem(rig.Head.position, rig.Head.forward, box, fires, out _);
+            placed = problem == null;
+            if (!placed)
+                why += F($"; stand {i + 1} at {stands[i]}: {problem}");
+        }
+        if (!placed)
+        {
+            SetupSkip(
+                F(
+                    $"no stand with a view of statue {root.name}, its flames round {box.center}: {why}"
+                )
+            );
+            yield break;
+        }
+        yield return EyesSettled();
+        if (!stepOk)
+            yield break;
+        yield return GlowTarget(cam, display, "statue " + root.name, root, box, fails, notes);
         Conclude(fails, notes);
     }
 
-    /// <summary>Reads one target in each variant and judges it. Glow is AmuletGlow*'s particles; fire is every other
-    /// particle renderer under the target (the statue's flames and smoke).</summary>
+    /// <summary>Open ground round <paramref name="box"/> with a view of the flames, every 30 degrees in four rings: a
+    /// statue sits on a slope with any yaw, so no one side is sure to have ground. Those that see the most of
+    /// <paramref name="fires"/> come first, then those that look straightest at it. <paramref name="why"/> counts what was turned down.</summary>
+    static List<Vector3> StandsBefore(
+        Bounds box,
+        List<Vector3> fires,
+        float eyeHeight,
+        out string why
+    )
+    {
+        var found = new List<(Vector3 At, int Seen, float Off)>();
+        int bare = 0,
+            rough = 0,
+            blind = 0;
+        string last = "";
+        // Clear of the box at any turn: a corner behind the eye empties the mask.
+        float near = new Vector2(box.extents.x, box.extents.z).magnitude + 1.5f;
+        for (int ring = 0; ring < 4; ring++)
+        for (int yaw = 0; yaw < 360; yaw += 30)
+        {
+            var ahead = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+            var over = box.center - ahead * (near + ring) + Vector3.up * 2f;
+            // 6 m under the middle: from 6 m out, 30 degrees up reaches the middle from ground 5 m under it.
+            if (!Terrain(over, Vector3.down, 8f, out var ground))
+                bare++;
+            else if (OpenProblem(ground) is { } uneven)
+            {
+                rough++;
+                last = "; last: " + uneven;
+            }
+            else if (
+                ViewProblem(
+                    ground.point + Vector3.up * eyeHeight,
+                    ahead,
+                    box,
+                    fires,
+                    out int seen
+                ) is
+                { } unseen
+            )
+            {
+                blind++;
+                last = "; last: " + unseen;
+            }
+            else
+                found.Add(
+                    (
+                        ground.point,
+                        seen,
+                        Vector3.Angle(ahead, box.center - ground.point - Vector3.up * eyeHeight)
+                    )
+                );
+        }
+        why =
+            $"{found.Count} stands found, {bare} spots without ground, {rough} not flat and open, {blind} without a view{last}";
+        // The nearest ring looked down on the flames at 33-38 degrees once the head had settled.
+        return found.OrderByDescending(s => s.Seen).ThenBy(s => s.Off).Select(s => s.At).ToList();
+    }
+
+    /// <summary>Why <paramref name="eye"/>, looking along <paramref name="look"/>, has no view of the flames, or null.
+    /// The statue's own stone hides them too: from behind it nothing would be read. <paramref name="seen"/> counts the
+    /// origins in sight.</summary>
+    static string ViewProblem(
+        Vector3 eye,
+        Vector3 look,
+        Bounds box,
+        List<Vector3> fires,
+        out int seen
+    )
+    {
+        seen = 0;
+        float off = Vector3.Angle(look, box.center - eye);
+        if (off > 30f)
+            return F($"{off:0} degrees off the look (limit 30) from {eye}");
+        string blocker = null;
+        foreach (var fire in fires)
+        {
+            var to = fire - eye;
+            if (Terrain(eye, to.normalized, to.magnitude - FireRoom, out var hit))
+                blocker = F($"{hit.collider.name} in the way at {hit.distance:0.0} m from {eye}");
+            else
+                seen++;
+        }
+        return seen > 0 ? null : blocker;
+    }
+
+    /// <summary>Reads one target in each variant and judges it, inside <paramref name="box"/> (world). Only particle
+    /// systems that draw now count: glow is AmuletGlow*'s, a burst that is mostly not playing; fire is every other (the
+    /// statue's two flames and its ghost-fire glow).</summary>
     IEnumerator GlowTarget(
         Camera cam,
         UnityEngine.XR.XRDisplaySubsystem display,
         string name,
         GameObject root,
+        Bounds box,
         List<string> fails,
         List<string> notes
     )
     {
         var glow = new List<Renderer>();
         var fire = new List<Renderer>();
-        foreach (var r in root.GetComponentsInChildren<ParticleSystemRenderer>(true))
-            (InGlow(r.transform) ? glow : fire).Add(r);
-        // The game never switches the glow (oneWayUse skips OnGemVisualsUpdated): one off now stays off, and reads nothing.
-        foreach (var r in glow)
-            if (!r.gameObject.activeInHierarchy || !r.enabled)
-            {
-                SetupSkip(
-                    $"{name}: glow renderer {r.name} is inactive, so there is no glow to read"
-                );
-                yield break;
-            }
-        if (glow.Count == 0)
+        foreach (var r in root.GetComponentsInChildren<ParticleSystemRenderer>())
         {
-            SetupSkip($"{name}: no AmuletGlow particle renderer");
+            var ps = r.GetComponent<ParticleSystem>();
+            if (r.enabled && ps.isPlaying && ps.particleCount > 0)
+                (InGlow(r.transform) ? glow : fire).Add(r);
+        }
+        if (glow.Count == 0 && fire.Count == 0)
+        {
+            SetupSkip($"{name}: no particle system is drawing");
             yield break;
         }
-        fire.RemoveAll(r => !r.gameObject.activeInHierarchy || !r.enabled);
+        if (glow.Count == 0)
+            notes.Add(
+                $"{name}: AmuletGlow is a burst played when an amulet is activated, not playing now: nothing to read"
+            );
         var urp = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
         bool occlusion = urp.gpuResidentDrawerEnableOcclusionCullingInCameras;
         var variants = new List<(string Name, Action Apply)>
@@ -204,6 +297,10 @@ internal sealed partial class SelfTestRunner
         {
             if (parts.Count == 0)
                 continue;
+            // The limits were written for a steady glow: a flame's own flicker may pass them, so its red names no cause.
+            bool flames = region == "fire";
+            const string Uncalibrated =
+                "live flames were never calibrated here: compare the variants before naming a cause";
             float shippedRatio = 0f;
             bool shippedShimmers = false;
             string calmer = null;
@@ -226,6 +323,7 @@ internal sealed partial class SelfTestRunner
                     cam,
                     display,
                     parts,
+                    box,
                     m,
                     $"{SafeTag(name)}-{region}-{v.Name}"
                 );
@@ -247,20 +345,28 @@ internal sealed partial class SelfTestRunner
                     if (m.DropL + m.DropR > 0)
                         fails.Add(
                             F(
-                                $"{name} {region}: the glow dropped under half its median and came back {m.DropL + m.DropR} times with the head still (#436 reproduced; read the variants for the cause){keyedNote}"
+                                $"{name} {region}: the {(flames ? "flames" : "glow")} dropped under half {(flames ? "their" : "its")} median and came back {m.DropL + m.DropR} times with the head still ({(flames ? Uncalibrated : "#436 reproduced; read the variants for the cause")}){keyedNote}"
                             )
                         );
                     if (m.RatioOff > 2)
                         fails.Add(
                             F(
-                                $"{name} {region}: the eyes disagree on the glow (L/R outside 0.7-1.4) on {m.RatioOff} still reads (#436: one eye culls or draws it differently){keyedNote}"
+                                $"{name} {region}: the eyes disagree on the {(flames ? "flames" : "glow")} (L/R outside 0.7-1.4) on {m.RatioOff} still reads ({(flames ? Uncalibrated : "#436: one eye culls or draws it differently")}){keyedNote}"
                             )
                         );
                 }
                 else if (shippedShimmers && ratio <= 3f)
                     calmer = F($"{v.Name} ({ratio:0.0}x)");
             }
-            if (shippedShimmers && calmer != null)
+            // A flame flickers by itself: over 8 runs 1.1-4.4x as shipped and 2.1-4.7x with the shared culling off, so one
+            // read of each names no cause. The dropouts and the eyes' agreement above still judge the flames.
+            if (shippedShimmers && calmer != null && flames)
+                notes.Add(
+                    F(
+                        $"{name} {region}: shimmers {shippedRatio:0.0}x the rest of the picture as shipped and stays under 3x with {calmer}: a flame's own flicker spreads as far in either{keyedNote}"
+                    )
+                );
+            else if (shippedShimmers && calmer != null)
                 fails.Add(
                     F(
                         $"{name} {region}: shimmers {shippedRatio:0.0}x the rest of the picture as shipped and stays under 3x with {calmer}: {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "the shared eye culling (EyeCulling)" : "the resident drawer's GPU occlusion culling")} causes it (#436 hypothesis {(calmer.StartsWith("shared", StringComparison.Ordinal) ? "2" : "3")}){keyedNote}"
@@ -269,7 +375,7 @@ internal sealed partial class SelfTestRunner
             else if (shippedShimmers)
                 notes.Add(
                     F(
-                        $"{name} {region} shimmers {shippedRatio:0.0}x the rest in every variant: not the culling; authored, or a shader keyed to the eye{keyedNote}"
+                        $"{name} {region} shimmers {shippedRatio:0.0}x the rest in every variant: not the culling; authored{(flames ? " (a flame flickers by itself)" : "")}, or a shader keyed to the eye{keyedNote}"
                     )
                 );
         }
@@ -300,11 +406,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The mask from a read with the region's renderers on and one with them off, then
     /// <see cref="GlowReads"/> still reads (masked glow luma per eye, ShimmerScore on the first 16) and as many with
-    /// the rig turning 10 degrees a second (the box round the renderers' bounds, re-projected per read).</summary>
+    /// the rig turning 10 degrees a second. Both stay inside <paramref name="box"/> (world), re-projected per read while
+    /// turning: a live particle system's own bounds are tens of metres wide.</summary>
     IEnumerator GlowReadsFor(
         Camera cam,
         UnityEngine.XR.XRDisplaySubsystem display,
         List<Renderer> parts,
+        Bounds box,
         GlowMeasure m,
         string shot
     )
@@ -343,10 +451,10 @@ internal sealed partial class SelfTestRunner
             EyeImageMatch.Luma(on.Pixels[1], on.Width, on.Height, ShimmerLumaStep),
             offR
         );
-        // Only inside the box round the region's renderers: waves and clouds change elsewhere between the two reads.
-        var bounds = Corners(RendererBounds(parts));
-        KeepInBox(maskL, EyeBox(on, 0, bounds, out _), w);
-        KeepInBox(maskR, EyeBox(on, 1, bounds, out _), w);
+        // Only inside the box round the target: waves and clouds change elsewhere between the two reads.
+        var corners = Corners(box);
+        KeepInBox(maskL, EyeBox(on, 0, corners, out _), w);
+        KeepInBox(maskR, EyeBox(on, 1, corners, out _), w);
         m.MaskL = Count(maskL);
         m.MaskR = Count(maskR);
         if (m.MaskL < 20 || m.MaskR < 20)
@@ -382,7 +490,7 @@ internal sealed partial class SelfTestRunner
         (m.Shimmer, m.Control) = ShimmerScore.Flicker(wasted, maskL);
         SaveShimmerMap(wasted, w, h, $"shimmer-amulet-{shot}-map");
 
-        // Turning: the box round the renderers in each eye, through the matrices that read used.
+        // Turning: the box in each eye, through the matrices that read used.
         var boxL = new List<float>();
         var boxR = new List<float>();
         float turned = 0f;
@@ -402,7 +510,6 @@ internal sealed partial class SelfTestRunner
                     m.Problem = bad;
                     yield break;
                 }
-                var corners = Corners(RendererBounds(parts));
                 float bl = BoxLuma(read, 0, corners);
                 float br = BoxLuma(read, 1, corners);
                 boxL.Add(bl);
@@ -490,15 +597,6 @@ internal sealed partial class SelfTestRunner
             if (r != null && !r.isVisible)
                 return false;
         return true;
-    }
-
-    static Bounds RendererBounds(IReadOnlyList<Renderer> parts)
-    {
-        var b = parts.Count > 0 ? parts[0].bounds : default;
-        foreach (var r in parts)
-            if (r != null)
-                b.Encapsulate(r.bounds);
-        return b;
     }
 
     static List<Vector3> Corners(Bounds b)

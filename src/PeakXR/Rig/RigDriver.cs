@@ -147,8 +147,8 @@ internal sealed class RigDriver : MonoBehaviour
         /// centre, or of the torso.</summary>
         public float EyeLessNeck;
 
-        /// <summary>The root's level world offset from the trunk's mass centre (<see cref="ViewReach"/>), zero over the
-        /// torso.</summary>
+        /// <summary>The root's level offset from the trunk's mass centre (<see cref="ViewReach"/>) in the hips' frame,
+        /// as a long frame's physics steps turn the hips on this one value; zero over the torso.</summary>
         public System.Numerics.Vector2 Reach;
 
         /// <summary>The walk's band (m, world): the debt up to it turns with the body (Dk).</summary>
@@ -2936,7 +2936,10 @@ internal sealed class RigDriver : MonoBehaviour
             Head = h,
             Debt = before,
             EyeLessNeck = eyeLessNeck,
-            Reach = new(reach.x, reach.z),
+            Reach = YawMath.Rotate(
+                new System.Numerics.Vector2(reach.x, reach.z),
+                -AvatarPatches.BodyFacing.StepHips
+            ),
             Start = start,
         };
         var provisional = valid

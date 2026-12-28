@@ -249,6 +249,13 @@ internal sealed partial class SelfTestRunner
         yield return DummyStep("dummy.vr.451f-pulled-up-still", 90f, () => MpPulledUp(true));
         yield return WarpHome();
         yield return HostWake();
+        // WarpHome moves only A: the pulled-up friend still stood on the shelf, up to 120 m off, and A walked there and ended
+        // under the rock for every step below (both long runs of 2026-12-27).
+        if (DummyFriend.Active)
+        {
+            yield return HostOntoA(optional: true);
+            yield return WaitFor(() => Host() == null || !Host().warping, 3f);
+        }
         // Last: A wears the dummy's pack for it (they share a Player). A grip on the middle of the pack as drawn opens it
         // (#411), then a lift drops that pack at the body.
         yield return DummyStep("dummy.pack", MpPackBudget, MpPack);
@@ -304,6 +311,8 @@ internal sealed partial class SelfTestRunner
             yield return Run(id, timeout, NoDummy(why));
             yield break;
         }
+        // What the steps before left on A made vr.586 skip, at a status sum of 1.25.
+        SandboxActions.ClearAll(Character.localCharacter);
         yield return MpStep(id, timeout, true, Judged(MpSteps.MpId(id), body()));
     }
 

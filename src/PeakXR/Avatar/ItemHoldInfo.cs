@@ -28,7 +28,7 @@ internal sealed class ItemHoldInfo
     public bool Edible;
 
     /// <summary>A launcher that fires along its own +Z barrel (the shooters HandAim.TryBarrel aims): two hands lay
-    /// it along the two-hand axis (<see cref="GripMath.TwoHandAim"/>).</summary>
+    /// it along the two-hand axis while the support hand is ahead (<see cref="AimMath.LauncherAim"/>).</summary>
     public bool Aimed;
 
     /// <summary>Its use goes along its own +Z, as HandAim.TryBarrel casts it: an <see cref="Aimed"/> launcher's barrel

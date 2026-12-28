@@ -351,6 +351,7 @@ public static class SelfTestIds
         "vr.249-button-throw-aim",
         "vr.249b-mp-button-throw",
         "vr.251-hook-pull-first-person",
+        "vr.251b-hook-pull-let-go",
         "vr.353-hook-hand-catch",
         "vr.252-flare-cap-pull",
         "vr.260-headset-off",

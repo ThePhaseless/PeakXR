@@ -69,11 +69,18 @@ internal sealed partial class SelfTestRunner
     const float StepHandsTraceStep = 0.1f,
         StepHandsChainStep = 0.04f;
 
+    /// <summary>How far before the neck the joined pair's middle goes, tracking metres: with the hands 0.41-0.50 m apart
+    /// each then sits 0.26-0.30 m level from the neck, under <c>TorsoAxis.ExtendZero</c> (0.35), and both clear of the
+    /// shut fold.</summary>
+    const float StepHandsAhead = 0.16f;
+
     /// <summary>
     /// vr.628, with no use reaching the game (<see cref="SelfTestInputPatch.BlockUse"/>). The Book of Bones is picked up
     /// at its edge and joined at the free hand's edge (vr.598's <see cref="BookPickup"/> and <see cref="BookJoin"/>,
     /// with the body held still (<see cref="LocomotionInput.BodyFollows"/>), as in vr.598), in the right hand, then the
-    /// left. Then the body follows again and its walk is allowed to rest, and the scripted head turns 60 degrees on its neck toward the free hand's side,
+    /// left. Then the body follows again and its walk is allowed to rest, the joined pair is squared before the chest
+    /// while the look at the book still holds the look-down lock (<see cref="SquareJoinedHands"/>), and the scripted
+    /// head turns 60 degrees on its neck toward the free hand's side,
     /// then the walk the turn owes is waited out, and its eye moves level along the chest's forward, as read after that
     /// settle, until the head stands
     /// <see cref="StepHandsDebt"/> off the body and the walk has left its last rest (at most <see cref="StepHandsMove"/>),
@@ -154,7 +161,8 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             // A side that failed only because the step took a hand's target inside its arm's shut fold, where no hand can
-            // follow (2 right hands in 48 sides), is set up once more. Any other failure stands: a book let go above all.
+            // follow, is set up once more. Before the pair was squared (SquareJoinedHands) the first right side needed
+            // this in most runs; the one retry stays for what is left. Any other failure stands: a book let go above all.
             var missed = failures.GetRange(failed, failures.Count - failed);
             if (
                 !again
@@ -174,6 +182,35 @@ internal sealed partial class SelfTestRunner
             Fail(string.Join("; ", failures) + "; all: " + string.Join("; ", notes));
         else
             stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>Both controllers eased as one rigid pair over 1 s: the line between them square across the chest, their
+    /// middle <see cref="StepHandsAhead"/> before <paramref name="neck"/> (tracking space), each at its height. As joined,
+    /// the pair sat to one side: one hand 1-6 cm past 0.35 m swung the chest 27-60 degrees once the head came up, and the
+    /// other started the step 0.23-0.26 m from its shoulder and ended it inside the fold (#289).</summary>
+    IEnumerator SquareJoinedHands(Vector3 neck, Quaternion level)
+    {
+        Vector3 l = Script(true).Position,
+            r = Script(false).Position;
+        Quaternion turnL = Script(true).Rotation,
+            turnR = Script(false).Rotation;
+        var mid = (l + r) * 0.5f;
+        var to = neck + level * Vector3.forward * StepHandsAhead;
+        to.y = mid.y;
+        float yaw = Vector3.SignedAngle(Flat(r - l), level * Vector3.right, Vector3.up);
+        for (float t0 = Now; ; )
+        {
+            float s = Mathf.SmoothStep(0f, 1f, Now - t0);
+            var turn = Quaternion.Euler(0f, yaw * s, 0f);
+            var at = Vector3.Lerp(mid, to, s);
+            Script(true).Position = at + turn * (l - mid);
+            Script(false).Position = at + turn * (r - mid);
+            HoldTurn(true, turn * turnL);
+            HoldTurn(false, turn * turnR);
+            if (s >= 1f)
+                yield break;
+            yield return null;
+        }
     }
 
     /// <summary>One side of vr.628: the book in the <paramref name="left"/> hand, joined, the step, its clauses.</summary>
@@ -241,6 +278,8 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] {what} walked the join's leftover back: {leftover.magnitude:0.000} m (tracking), head off the body {LocomotionInput.HeadOffBody:0.000} m before"
             )
         );
+        // While the join's look still holds the look-down lock: the chest leaves the hands alone until the head comes up.
+        yield return SquareJoinedHands(eye0 - level * EyeOnNeck, level);
         var turned = level * Quaternion.Euler(0f, left ? StepHandsYaw : -StepHandsYaw, 0f);
         EndGlance();
         for (float t0 = Now; Now - t0 < StepHandsEase; )
@@ -304,7 +343,7 @@ internal sealed partial class SelfTestRunner
         float chestNow = RigDriver.BodyHeading(c, 0f) - rig.Origin.eulerAngles.y;
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {what} steps along the chest: {Mathf.DeltaAngle(chestYaw, chestNow):0.0} degrees off the join's read"
+                $"[selftest] {what} steps along the chest: {Mathf.DeltaAngle(chestYaw, chestNow):0.0} degrees off the join's read; {TorsoHandsLine()}"
             )
         );
 

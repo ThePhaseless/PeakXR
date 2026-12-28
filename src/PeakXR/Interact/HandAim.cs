@@ -116,7 +116,7 @@ internal static class HandAim
     private static Item barrelItem;
     private static bool barrelIsLauncher;
 
-    /// <summary>A launcher (<c>ItemHoldInfo.Aimed</c>), which two hands lay along their axis; a piton is not.</summary>
+    /// <summary>A launcher (<c>ItemHoldInfo.Aimed</c>), which a support hand can turn; a piton is not.</summary>
     private static bool barrelAimed;
     private static Transform barrelMuzzle;
 
@@ -173,9 +173,9 @@ internal static class HandAim
 
     /// <summary>
     /// Where the local hold puts the held barrel item now, with <c>Interaction.AimHoldAlignment</c> on and the hold
-    /// driving it: its one-hand pose on the tracked hand (AvatarPoseDriver.ItemInController), a launcher turned onto
-    /// the two-hand axis while the free hand supports it, as AvatarPoseDriver.TryGetItemWorldPose puts it. The physical
-    /// item only follows that pose, and terrain pushes it off: a piton's game-size blade collider reaches 0.66 m past
+    /// driving it: a piton's one-hand pose on the tracked hand (AvatarPoseDriver.ItemInController), a launcher's pose
+    /// as the hold last gave it, turned by a support hand ahead or not (AvatarPoseDriver.LauncherInController). The
+    /// physical item only follows that pose, and terrain pushes it off: a piton's game-size blade collider reaches 0.66 m past
     /// its grip (Spike MeshCollider z 0.08-0.70, Hand_R z 0.04), so a piton set close to a wall was turned by it
     /// (vr.44d run 4, the controller 0.5 m from the face: 39 deg off the aim, the hand 0.40 m from its controller) and
     /// went in where the wall pushed it. The aim, its cues and the game's casts follow this pose; the item's physics,
@@ -194,26 +194,15 @@ internal static class HandAim
             || hand == null
             || driver == null
             || !driver.ItemFrameOverridden
-            || !driver.HeldItemInController(left, out var xPos, out var xRot)
+            || !(
+                barrelAimed
+                    ? driver.LauncherInController(left, out var xPos, out var xRot)
+                    : driver.HeldItemInController(left, out xPos, out xRot)
+            )
         )
             return false;
-        var at = hand.position;
         rot = hand.rotation * xRot;
-        pos = at + hand.rotation * xPos;
-        var support = rig.Hand(!left);
-        if (!barrelAimed || !LocalHold.TwoHand || !VRInput.Hand(!left).Tracked || support == null)
-            return true;
-        var turned = GripMath
-            .TwoHandAim(
-                rot.N(),
-                (rot * Vector3.forward).N(),
-                at.N(),
-                support.position.N(),
-                TwoHandMinSeparation
-            )
-            .U();
-        pos = at + turned * (Quaternion.Inverse(rot) * (pos - at));
-        rot = turned;
+        pos = hand.position + hand.rotation * xPos;
         return true;
     }
 

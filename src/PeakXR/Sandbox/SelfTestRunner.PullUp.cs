@@ -41,6 +41,10 @@ internal sealed partial class SelfTestRunner
     /// off the wall farthest out (#451). The friend slips on one in some runs with the game's button too.</summary>
     bool roundLip;
 
+    /// <summary>Only a shelf within 18 degrees of level and 0.2 m of the lip's height will do. On a tilted basalt top the
+    /// friend came up and slid along it or off it (2 of 3 runs, 2026-12-27).</summary>
+    bool levelShelf;
+
     SlipperyJellyfish[] pullJellies = Array.Empty<SlipperyJellyfish>();
 
     /// <summary>Rock, not the plane wreck: a climbable face from the hanging friend up to just under the lip, and a level
@@ -84,8 +88,8 @@ internal sealed partial class SelfTestRunner
                     2f,
                     out var top
                 )
-                || top.normal.y < 0.85f
-                || Mathf.Abs(top.point.y - lip.y) > 0.4f
+                || top.normal.y < (levelShelf ? 0.95f : 0.85f)
+                || Mathf.Abs(top.point.y - lip.y) > (levelShelf ? 0.2f : 0.4f)
             )
                 return false;
         }
@@ -115,14 +119,21 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         pullJellies = FindObjectsByType<SlipperyJellyfish>(FindObjectsSortMode.None);
-        yield return FindLedge(
-            c,
-            PullDropMin,
-            PullDropMax,
-            radius: PullRadius,
-            avoid: avoid,
-            also: PullWall
-        );
+        // A level shelf first; not every beach has one.
+        foreach (bool level in new[] { true, false })
+        {
+            levelShelf = level;
+            yield return FindLedge(
+                c,
+                PullDropMin,
+                PullDropMax,
+                radius: PullRadius,
+                avoid: avoid,
+                also: PullWall
+            );
+            if (ledgeFound)
+                break;
+        }
         if (ledgeFound)
             filmSpot = PullFilmSpot;
     }
@@ -359,7 +370,7 @@ internal sealed partial class SelfTestRunner
                 {
                     Fail(
                         F(
-                            $"{by}: the friend never came to stand on the ledge in {PullTopSeconds:0} s;{trace}"
+                            $"{by}: the friend never came to stand on the ledge in {PullTopSeconds:0} s; {ledge};{trace}"
                         )
                     );
                     yield break;

@@ -224,9 +224,11 @@ public static class TwoHandPose
     /// direction anywhere inside the item, so the way out is walked, not solved.</summary>
     public const float OutStep = 0.005f;
 
-    /// <summary>How far (metres) <see cref="FistOut"/> marches along one way at most: the bone-to-fist 0.07 m (a fist
-    /// sunk up to the wrist) plus <see cref="FistClear"/> plus margin.</summary>
-    public const float OutMaxRun = 0.15f;
+    /// <summary>How far (metres) <see cref="FistOut"/> marches along one way at most. The wrist itself may sit inside the
+    /// collider (AncientIdol, Bugle_Scoutmaster Variant), which leaves only the way back along the hand: at most 0.293 m
+    /// to leave the item's box in vr.14f's joins. The way with the fewest steps wins, so the length changes only a hand
+    /// that no shorter way clears.</summary>
+    public const float OutMaxRun = 0.30f;
 
     /// <summary>A way shorter than this (metres) has no direction to march: a point inside the item is its own
     /// nearest surface point.</summary>

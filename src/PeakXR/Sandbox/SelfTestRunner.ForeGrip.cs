@@ -15,6 +15,24 @@ namespace PeakXR.Sandbox;
 /// as on a rifle's fore-end, in each hand.</summary>
 internal sealed partial class SelfTestRunner
 {
+    /// <summary>A sweep that never turned the aim this far (degrees) ahead of the fist would prove nothing, and one
+    /// still this far off the held barrel behind it did not hand the aim back.</summary>
+    const float SweepTurnedDeg = 20f;
+
+    /// <summary>The held launcher's most turn in one frame of the sweep: a steady part (degrees), a rate (degrees a
+    /// second: the 0.25 s ease of a 50 degree switch peaks at 300, the moving hand adds up to 150) over the frame and
+    /// one physics tick, and a cap under the 45 degrees a switch at the cone's edge would jump by.</summary>
+    const float SweepStepDeg = 5f,
+        SweepStepRate = 450f,
+        SweepStepMax = 40f;
+
+    /// <summary>A frame longer than this (s) holds most of an ease, so its step is not judged.</summary>
+    const float SweepHitch = 0.1f;
+
+    /// <summary>A support hand that closed while a hand change was easing may be drawn this far (m) off its controller:
+    /// the push out of the surface, but not the 0.19 m the item had still to travel.</summary>
+    const float RejoinSeatOff = 0.10f;
+
     /// <summary>
     /// vr.597: each launcher of <see cref="ForeGrip"/> held naturally in the right hand, then the left, with
     /// <c>Interaction.RequireTwoHands</c> and <c>UI.ActionHints</c> on (put back after). Its second-grip segment is that
@@ -22,9 +40,14 @@ internal sealed partial class SelfTestRunner
     /// or behind the muzzle. The free hand 0.20 m from the line's middle shows the ring within
     /// <see cref="RingSpotSlack"/> of the line (the ring marks PhysicalInteraction.SecondGripSpot); closing there joins
     /// (<see cref="LocalHold.TwoHand"/>); a TwoHanded launcher's trigger, pressed only until it reaches the game, is then
-    /// not refused as NeedsTwoHands. Let go, a hand closing at the old <c>Hand_L</c> (<c>ItemHoldInfo.SecondGrip</c>)
-    /// joins too, through the item's surface. Shot joined per launcher and hand. The drawn support hand is not judged:
-    /// the two-hand launcher pose keeps it at its controller (GripMath.TwoHandAim).
+    /// not refused as NeedsTwoHands. The support hand then moves 0.10 m sideways: 0.4 s later the aim has turned and the
+    /// held barrel lies within <see cref="BarrelOnAimDegrees"/> of it (<see cref="HandAim.TryHeld"/>). Let go, a hand
+    /// closing at the old <c>Hand_L</c> (<c>ItemHoldInfo.SecondGrip</c>) joins too, through the item's surface. From
+    /// there the ChainShooter's support hand sweeps out past 0.15 m, ahead, in and out again along the barrel and
+    /// back past the fist: it takes the aim ahead, gives it back behind, and the launcher never jumps in one frame.
+    /// Last, joined at the line's middle, its main hand opens and closes again at once, while the launcher still eases
+    /// to the other hand: 0.5 s later that hand's seat is within <see cref="RejoinSeatOff"/> of its controller.
+    /// Shot joined per launcher and hand. The drawn support hand is vr.14f's to judge.
     /// </summary>
     IEnumerator ForeGripStep()
     {
@@ -197,6 +220,7 @@ internal sealed partial class SelfTestRunner
         {
             yield return Wait(0.4f);
             yield return ShotAt($"vr-597-{name.Replace(' ', '-')}-{(left ? "L" : "R")}", Mid());
+            yield return Steer();
         }
         yield return GripTo(free, 0f, 0.05f);
         yield return MoveTrack(free, rest, 0.3f);
@@ -208,6 +232,7 @@ internal sealed partial class SelfTestRunner
         {
             info.SecondLineWorld(left, out var fa, out var fb);
             float fromLine = Vector3.Distance(handL, NearestOnSegment(handL, fa, fb));
+            var oneHand = InHand(held.transform.forward);
             yield return MoveTo(
                 free,
                 () => info.SecondGrip(left, out var g) ? g : held.Center(),
@@ -223,11 +248,189 @@ internal sealed partial class SelfTestRunner
                 failures.Add(
                     $"{item}: a hand closing at the old Hand_L did not join ({PhysicalInteraction.LastGripNote})"
                 );
+            else if (string.Equals(name, "ChainShooter", StringComparison.Ordinal))
+                yield return Sweep(oneHand);
             yield return GripTo(free, 0f, 0.05f);
             yield return MoveTrack(free, rest, 0.3f);
+            if (string.Equals(name, "ChainShooter", StringComparison.Ordinal))
+                yield return Rejoin();
         }
         Plugin.Log.LogInfo("[selftest] vr.597 " + line);
         notes.Add(line);
+
+        // In the main controller's frame, which the step holds still: the body's own turning drops out.
+        Vector3 InHand(Vector3 world) => Quaternion.Inverse(rig.Hand(left).rotation) * world;
+
+        // Square to the barrel (tracking space), toward the support hand's own side.
+        Vector3 Aside(Vector3 barrel)
+        {
+            var right = rig.Origin.InverseTransformDirection(rig.Head.right);
+            return Vector3.ProjectOnPlane(free ? -right : right, barrel).normalized;
+        }
+
+        IEnumerator Steer()
+        {
+            var before = HandAim.TryHeld(out _, out var aim)
+                ? InHand(aim * Vector3.forward)
+                : Vector3.zero;
+            var aside = Aside(rig.Origin.InverseTransformDirection(aim * Vector3.forward));
+            // On the short ChainShooter the fore grip lies nearer the fist than the distance from which a support hand
+            // steers; its Sweep takes the hand far enough ahead.
+            float apart = Vector3.Distance(rig.Hand(free).position, rig.Hand(left).position);
+            bool steers =
+                apart >= HandAim.TwoHandMinSeparation
+                || !string.Equals(name, "ChainShooter", StringComparison.Ordinal);
+            yield return MoveTrack(free, Script(free).Position + aside * 0.1f, 0.3f);
+            yield return Wait(0.4f);
+            yield return new WaitForEndOfFrame();
+            // Off the hold's pose the aim is the item's own forward, and the two would agree whatever the hold does.
+            if (
+                held == null
+                || !LocalHold.TwoHand
+                || !HandAim.HoldPoseOn(c)
+                || !HandAim.TryHeld(out _, out aim)
+            )
+            {
+                failures.Add(
+                    F(
+                        $"{item}: setup: no two-hand aim after the sideways move (joined {LocalHold.TwoHand}, hold pose {HandAim.HoldPoseOn(c)})"
+                    )
+                );
+                yield break;
+            }
+            var shot = aim * Vector3.forward;
+            float turned = Vector3.Angle(before, InHand(shot));
+            float off = Vector3.Angle(held.transform.forward, shot);
+            line += F(
+                $"; hands {apart:0.000} m apart{(steers ? "" : " (too near to steer)")}, support hand 0.10 m sideways: aim turned {turned:0.0} deg, barrel {off:0.0} deg off it"
+            );
+            if (steers && turned < BarrelOnAimDegrees)
+                failures.Add(
+                    F($"{item}: the support hand ahead did not steer the aim ({turned:0.0} deg)")
+                );
+            if (off > BarrelOnAimDegrees)
+                failures.Add(F($"{item}: the held barrel {off:0.0} deg off the shot"));
+        }
+
+        IEnumerator Rejoin()
+        {
+            yield return WaitFor(() => !LocalHold.TwoHand, 1f);
+            yield return MoveTo(free, Mid, 0.3f);
+            yield return GripTo(free, 1f, 0.1f);
+            yield return WaitFor(() => LocalHold.TwoHand, 2f);
+            yield return Wait(0.4f);
+            yield return GripTo(left, 0f, 0.02f);
+            yield return WaitFor(() => LocalHold.ItemInLeftHand == free, 1f);
+            float changed = Now;
+            yield return GripTo(left, 1f, 0.02f);
+            yield return WaitFor(() => LocalHold.TwoHand, 0.5f);
+            float after = Now - changed;
+            yield return Wait(0.5f);
+            var driver = AvatarPoseDriver.Of(c);
+            var hand = driver != null ? driver.HandRigOf(left) : null;
+            if (
+                hand == null
+                || !LocalHold.TwoHand
+                || LocalHold.ItemInLeftHand != free
+                || !driver.SecondHandSeat(out var seat, out _)
+            )
+            {
+                failures.Add(
+                    F(
+                        $"{item}: setup: no join after the hand change (joined {LocalHold.TwoHand}, changed {LocalHold.ItemInLeftHand == free}, {PhysicalInteraction.LastGripNote})"
+                    )
+                );
+                yield break;
+            }
+            var at = rig.Hand(left);
+            hand.BoneFromController(at.position, at.rotation, out var bone, out _);
+            float off = Vector3.Distance(seat, bone);
+            string rejoin = F(
+                $"closed again {after:0.00} s after a hand change: support hand {off:0.000} m off its controller"
+            );
+            line += "; " + rejoin;
+            if (off > RejoinSeatOff)
+                failures.Add($"{item}: {rejoin}");
+            // Back to the first hand, which closes on it as the second.
+            yield return GripTo(free, 0f, 0.05f);
+            yield return MoveTrack(free, rest, 0.3f);
+        }
+
+        IEnumerator Sweep(Vector3 oneHand)
+        {
+            var fist = Script(left).Position;
+            var barrel = rig.Origin.InverseTransformDirection(rig.Hand(left).rotation * oneHand);
+            var aside = Aside(barrel);
+            // Along the barrel and beside it, metres from the fist. Ahead lies 37 degrees off the barrel, inside the
+            // 45 degree cone; the near point on the same line is under the 0.15 m separation.
+            Vector2[] legs =
+            [
+                new(0f, 0.2f),
+                new(0.2f, 0.15f),
+                new(0.08f, 0.06f),
+                new(0.2f, 0.15f),
+                new(-0.1f, 0.2f),
+            ];
+            var endOfFrame = new WaitForEndOfFrame();
+            yield return endOfFrame;
+            var last = Quaternion.Inverse(rig.Hand(left).rotation) * held.transform.rotation;
+            float worst = 0f,
+                worstLimit = 0f,
+                ahead = 0f,
+                behind = 0f;
+            int jumps = 0,
+                hitches = 0;
+            for (int i = 0; i < legs.Length; i++)
+            {
+                var from = Script(free).Position;
+                var to = fist + barrel * legs[i].x + aside * legs[i].y;
+                // Each leg rests 0.4 s at its end, so the 0.25 s ease of a switch on the way is over.
+                for (float start = Now; Now - start < 1.6f; )
+                {
+                    SetHand(free, HandScript.Along(from.N(), to.N(), (Now - start) / 1.2f).U());
+                    yield return endOfFrame;
+                    if (held == null || !LocalHold.TwoHand)
+                    {
+                        failures.Add(item + ": setup: the join ended during the sweep");
+                        yield break;
+                    }
+                    var now = Quaternion.Inverse(rig.Hand(left).rotation) * held.transform.rotation;
+                    float step = Quaternion.Angle(last, now);
+                    last = now;
+                    if (Time.deltaTime > SweepHitch)
+                    {
+                        hitches++;
+                        continue;
+                    }
+                    float limit = Mathf.Min(
+                        SweepStepDeg + SweepStepRate * (Time.deltaTime + Time.fixedDeltaTime),
+                        SweepStepMax
+                    );
+                    if (step > limit)
+                        jumps++;
+                    if (step > worst)
+                    {
+                        worst = step;
+                        worstLimit = limit;
+                    }
+                }
+                float turned = Vector3.Angle(oneHand, InHand(held.transform.forward));
+                if (i == 3)
+                    ahead = turned;
+                else if (i == 4)
+                    behind = turned;
+            }
+            string sweep = F(
+                $"support hand swept past the fist: barrel turned {ahead:0.0} deg ahead, {behind:0.0} deg behind, most in one frame {worst:0.0} deg (limit {worstLimit:0.0}), {jumps} jumps, {hitches} hitch frames not judged"
+            );
+            line += "; " + sweep;
+            if (jumps > 0)
+                failures.Add($"{item}: the launcher jumped in one frame: {sweep}");
+            if (ahead < SweepTurnedDeg)
+                failures.Add($"{item}: the support hand ahead did not take the barrel: {sweep}");
+            if (behind >= SweepTurnedDeg)
+                failures.Add($"{item}: the support hand behind still turns the barrel: {sweep}");
+        }
     }
 
     static Vector3 NearestOnSegment(Vector3 p, Vector3 a, Vector3 b) =>
