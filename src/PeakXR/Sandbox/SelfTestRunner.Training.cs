@@ -864,6 +864,11 @@ internal sealed partial class SelfTestRunner
         switch (step)
         {
             case "grab":
+                // As the game leaves an item whose script it switched off before its first frame (see
+                // PhysicalInteraction.SameInstance): opening the hand must drop it all the same.
+                foreach (var item in Item.ALL_ITEMS)
+                    if (LiesHere(item))
+                        item.data = null;
                 yield return TakeApple(left, onSand: false);
                 break;
             case "set-down":

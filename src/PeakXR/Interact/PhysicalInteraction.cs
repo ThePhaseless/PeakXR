@@ -710,10 +710,15 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>The same item, though a pickup equips a new object for it (CharacterItems.cs:516-534): the ground copy
-    /// and the held one share their instance data (Item.cs:191, passed through Player.AddItem, Item.cs:617). A
-    /// same-type item handed over has its own.</summary>
+    /// <paramref name="a"/> and the held one share their instance data (Item.cs:191, passed through Player.AddItem,
+    /// Item.cs:617). That copy may have none, or on a client its own: each game makes the data in Item.Start
+    /// (Item.cs:458-469), and Peak/ItemOptimizationManager.cs:86-99 switches the script of an item that lies fixed off,
+    /// before its Start too. Then it is the same when it is of the same kind and the copy is gone, which the player's own
+    /// pickup does (Item.cs:590). A same-type item handed over leaves the copy lying there.</summary>
     private static bool SameInstance(Item a, Item b) =>
-        a == b || (a.data != null && b.data != null && a.data.guid == b.data.guid);
+        a == b
+        || (a.data != null && b.data != null && a.data.guid == b.data.guid)
+        || (a.itemID == b.itemID && (a == null || !a.gameObject.activeSelf));
 
     /// <summary>One Info line whenever the held item leaves the hand, naming the likely cause: this mod's release
     /// (drop or throw), a climb, rope, vine or carry putting it away (CharacterClimbing.cs:584), or the game.</summary>
