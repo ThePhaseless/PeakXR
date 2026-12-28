@@ -109,9 +109,9 @@ internal sealed partial class SelfTestRunner
     /// window itself, which is narrower here than in the pause menu (<see cref="TitleSettings"/>).</summary>
     IEnumerator GuideStep()
     {
-        // An offline rig's "Failed to connect" modal would cover the shots (vr.30b closes it the same way).
-        if (Zorro.UI.Modal.Modal.IsOpen)
-            Zorro.UI.Modal.Modal.CloseModal();
+        yield return ConnectionDecided();
+        if (!stepOk)
+            yield break;
         // A laser resting on another row would play that row's demo.
         yield return HandsAside();
         yield return OpenTitleGuide();
@@ -175,6 +175,90 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
+    /// <summary>Waits until the title is connected, or offline with its connection popup answered as a player would. The
+    /// popup comes when Photon gives up, up to half a minute into this step, and then takes every click and the gamepad's
+    /// focus from the settings.</summary>
+    IEnumerator ConnectionDecided()
+    {
+        yield return WaitFor(
+            () =>
+                ConnectFailedPopup() != null
+                || Photon.Pun.PhotonNetwork.OfflineMode
+                || Photon.Pun.PhotonNetwork.NetworkClientState
+                    == Photon.Realtime.ClientState.ConnectedToMasterServer,
+            60f
+        );
+        // Placed in front of the head and faded in.
+        yield return Wait(0.5f);
+        if (ConnectFailedPopup() is { } popup)
+            yield return PlayOffline(popup);
+        else if (Zorro.UI.Modal.Modal.IsOpen)
+            Zorro.UI.Modal.Modal.CloseModal();
+    }
+
+    /// <summary>vr.30: a popup of the game that opens over the settings, as the connection popup does, is readable and takes
+    /// the laser: a click on a section beside it and on one behind it changes nothing, its button answers it, and then the
+    /// window takes clicks again.</summary>
+    IEnumerator PopupOverSettings(WindowCheck check, SettingsWindow window)
+    {
+        bool yes = false;
+        window.EntryOf(window.Sections[0].Id).onClick.Invoke();
+        try
+        {
+            Zorro.UI.Modal.Modal.OpenYesNoModal(
+                new Zorro.UI.Modal.DefaultHeaderModalOption("Self-test popup", "Over the settings"),
+                "No",
+                "Yes",
+                null,
+                () => yes = true
+            );
+            yield return Wait(1f);
+            var root = RootCanvasOf(Zorro.UI.Modal.Modal.Instance);
+            yield return ShotAt("vr-30-popup", CentreOf(root.transform));
+            JudgeFloor(check, "a popup over the settings", root.transform);
+            foreach (int index in new[] { 1, window.Sections.Count / 2 })
+            {
+                AimLaser(false, CentreOf(window.EntryOf(window.Sections[index].Id).transform));
+                yield return Wait(0.3f);
+                yield return LaserClick(false);
+                yield return Frames(2);
+                if (!window.IsLit(window.Sections[0].Id))
+                    check.Fails.Add(
+                        $"under a popup a click on {window.Sections[index].Title} still shows {window.List.Lit}"
+                    );
+            }
+            var button = Zorro
+                .UI.Modal.Modal.Instance.bodyParent.GetComponentsInChildren<UnityEngine.UI.Button>(
+                    false
+                )
+                .FirstOrDefault(b => Caption(b) == "Yes");
+            if (button == null)
+                check.Fails.Add("the popup over the settings has no Yes button");
+            else
+            {
+                AimLaser(false, CentreOf(button.transform));
+                yield return Wait(0.3f);
+                yield return LaserClick(false);
+                yield return Frames(2);
+                if (!yes || Zorro.UI.Modal.Modal.IsOpen)
+                    check.Fails.Add("a laser click on the popup's Yes does not answer it");
+            }
+        }
+        finally
+        {
+            if (Zorro.UI.Modal.Modal.IsOpen)
+                Zorro.UI.Modal.Modal.CloseModal();
+        }
+        yield return Wait(0.5f);
+        AimLaser(false, CentreOf(window.EntryOf(window.Sections[1].Id).transform));
+        yield return Wait(0.3f);
+        yield return LaserClick(false);
+        yield return Frames(2);
+        if (!window.IsLit(window.Sections[1].Id))
+            check.Fails.Add("once the popup is answered the settings take no click");
+        yield return HandsAside();
+    }
+
     /// <summary>The game's language before <see cref="TitleSettings"/> changed it; null when nothing is to put back.</summary>
     LocalizedText.Language? languageWas;
 
@@ -218,6 +302,7 @@ internal sealed partial class SelfTestRunner
             $"title: {sprites} sections with the game's icon, {drawings} with our drawing of it"
         );
         yield return ShotAt("vr-30-title", CentreOf(menu.transform));
+        yield return PopupOverSettings(check, window);
         yield return TitleLanguages(check);
         yield return LongSections(check);
         yield return GoToPage(menu, SettingCatalog.GuidePage);

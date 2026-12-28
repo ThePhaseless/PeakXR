@@ -1010,8 +1010,11 @@ internal sealed partial class SelfTestRunner
         }
         var shown = new EyeImages(display.GetRenderPassCount());
         var hidden = new EyeImages(display.GetRenderPassCount());
+        // Even held aside, the hands and the passport cover the lower rows.
+        HideBody(true);
         try
         {
+            yield return Frames(2);
             yield return ReadEyes(cam, display, shown);
             foreach (var (_, text) in texts)
                 text.canvasRenderer.SetAlpha(0f);
@@ -1020,6 +1023,7 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
+            HideBody(false);
             foreach (var (_, text) in texts)
                 if (text != null)
                     text.canvasRenderer.SetAlpha(1f);
@@ -1045,6 +1049,13 @@ internal sealed partial class SelfTestRunner
                 shown.Width,
                 box
             );
+            if (ratio < 1.05f)
+            {
+                fails.Add(
+                    $"{name} '{text.text}': hiding it changes nothing in the eye, it is covered"
+                );
+                continue;
+            }
             var line = F($"{name} '{text.text}' reads {ratio:0.0}:1 in the eye");
             notes.Add(line);
             if (ratio < Contrast.MinText)

@@ -38,8 +38,9 @@ public static class UiLook
     /// <summary>TextMeshPro's <c>_FaceDilate</c> for navy letters on a light plate. The soft edge of a letter is blended
     /// in linear light, which thins dark strokes on light as much as it thickens light ones on navy, and at the size of
     /// the smallest text most of a stroke is edge: in the headset "Snap" on its cream button reached 2.3:1 where the two
-    /// colours have 12:1. This much brings the strokes back to the weight of the cream ones beside them.</summary>
-    public const float DarkInkDilate = 0.25f;
+    /// colours have 12:1. This much brings the strokes back to the weight of the cream ones beside them. The game's font has a
+    /// wide distance field, so a little goes far: at 0.25 the letters ran together and the 6 and 0 closed.</summary>
+    public const float DarkInkDilate = 0.1f;
 
     /// <summary>Whether a box is light, so that it darkens under the laser and carries navy text.</summary>
     public static bool IsLight(Vector3 box) => Contrast.Luminance(box) > 0.18f;

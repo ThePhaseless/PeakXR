@@ -247,7 +247,7 @@ internal sealed partial class SelfTestRunner
         yield return Frames(2);
         if (SettingsWindow.On(menu) is not { World: true } window || !window.IsLit(general))
             fails.Add("set-up: the window does not show General in VR");
-        yield return StopVR();
+        yield return StopVR(menu);
         Vanilla("stopped at General", SettingsCategory.General);
 
         // 2. Started in the open menu.
@@ -257,7 +257,7 @@ internal sealed partial class SelfTestRunner
 
         // 3. Stopped with a section of the mod lit.
         yield return GoToPage(menu, SettingCatalog.ComfortPage);
-        yield return StopVR();
+        yield return StopVR(menu);
         yield return MonitorForm(menu, vanilla, fails);
 
         // 4. The game's tab there and back.
@@ -304,11 +304,11 @@ internal sealed partial class SelfTestRunner
         yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
         if (!stepOk)
             yield break;
-        yield return StopVR();
+        yield return StopVR(menu);
         yield return OpenSettingsPage();
         if (!stepOk)
             yield break;
-        yield return Wait(0.5f);
+        yield return PageSettled(menu);
         Vanilla("opened flat", SettingsCategory.General);
 
         // 7. As a menu that was open before VR ever started: no VR tab yet.
@@ -323,7 +323,7 @@ internal sealed partial class SelfTestRunner
         yield return StartVR("started with no VR tab", menu, fails);
         if (SettingsSections.TabOf(menu, VRTab.Category) == null)
             fails.Add("VR started in an open menu added no VR tab");
-        yield return StopVR();
+        yield return StopVR(menu);
         Vanilla("stopped with the new VR tab", SettingsCategory.General);
         yield return StartVR("started again", menu, fails);
 
@@ -335,7 +335,7 @@ internal sealed partial class SelfTestRunner
         if (SettingsWindow.On(menu) is { } shown)
             shown.EntryOf(SettingsSections.IdOf(added)).onClick.Invoke();
         yield return Wait(0.3f);
-        yield return StopVR();
+        yield return StopVR(menu);
         if (tabs.selectedButton != testTab || !testMarker.activeInHierarchy)
             fails.Add("stopped on another mod's page: its tab or its page is gone");
         Vanilla("stopped on another mod's page", null);
@@ -432,12 +432,38 @@ internal sealed partial class SelfTestRunner
         yield return Frames(2);
     }
 
-    IEnumerator StopVR()
+    /// <summary>VR off, and the wait until the menu is the monitor's.</summary>
+    IEnumerator StopVR(SharedSettingsMenu menu)
     {
         vrStoppedHere = true;
         VRSession.SetActive(false);
         // The menu goes back in the next frame, and what is destroyed goes at its end.
         yield return Wait(0.5f);
+        yield return PageSettled(menu);
+    }
+
+    /// <summary>Waits until the menu's page has held its size for 20 frames. After a stop the canvas goes through several
+    /// sizes, one per frame, and a frame takes long while the renderer is built again, so half a second can be three
+    /// frames: a layout read then is of one size and the page of the next.</summary>
+    IEnumerator PageSettled(SharedSettingsMenu menu)
+    {
+        const int hold = 20;
+        var content = (RectTransform)menu.m_settingsContentParent;
+        var strip = (RectTransform)UISettingsFeature.TabsRef(menu).transform;
+        var last = (content.rect.size, strip.rect.size);
+        int held = 0;
+        float end = Now + 5f;
+        while (held < hold && Now < end)
+        {
+            yield return null;
+            var now = (content.rect.size, strip.rect.size);
+            held = now == last ? held + 1 : 0;
+            last = now;
+        }
+        if (held < hold)
+            Fail(
+                F($"the settings page never holds its size after VR stopped, last {last.Item1:0}")
+            );
     }
 
     /// <summary>VR on again; the window is back, and in the frames after that no plate is drawn lighter than its own states
