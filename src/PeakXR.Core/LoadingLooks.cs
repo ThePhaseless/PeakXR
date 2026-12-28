@@ -51,9 +51,11 @@ public static class LoadingLooks
     /// is fitted to a comfortable view.</summary>
     public const float PlaneShare = 0.25f;
 
-    /// <summary>How much further out than in the flat game the LOADING arc runs: just over the question marks, which
-    /// are as much larger as the plane.</summary>
-    public const float TextArcGrowth = 1.35f;
+    /// <summary>How much the flight screen's LOADING text grows, letters and arc together: its arc then runs just over
+    /// the question marks, spans the route as in the flat game, and its letters reach
+    /// <see cref="ReadableText.MinDegrees"/> in every language (Polish sizes them smallest). Larger letters on the same
+    /// arc would run past the route's ends, and a larger arc leaves the route.</summary>
+    public const float TextArcGrowth = 1.4f;
 
     /// <summary>Least contrast text needs to read (WCAG AA for body text).</summary>
     public const float MinTextContrast = 4.5f;
@@ -149,11 +151,6 @@ public static class LoadingLooks
             return 1f;
         return MathF.Max(1f, PlaneShare * globeWidth / planeWidth);
     }
-
-    /// <summary>The radius to give the LOADING arc whose letters are scaled by <paramref name="letters"/>: the scale
-    /// also carries the arc outward, so without this larger letters leave the route. Unchanged for a bad scale.</summary>
-    public static float ArcRadius(float radius, float letters) =>
-        letters > 0f ? radius * TextArcGrowth / letters : radius;
 
     /// <summary>Width that fills a camera's view at <paramref name="distance"/>; 0 for bad input.</summary>
     public static float ScreenWidth(float distance, float verticalFovDeg, float aspect)

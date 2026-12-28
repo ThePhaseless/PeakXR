@@ -156,7 +156,7 @@ internal static class SceneLoadPatch
     }
 }
 
-/// <summary>Keeps the local scout still while the loading room hides it after the load. With
+/// <summary>Keeps the local scout still while a loading room, whichever its look, hides it after the load. With
 /// <c>UI.RunFlow.BeachWakeup</c> on Skip it is on its feet by then; a flat player's lies on the sand until the
 /// screen is gone. <c>Character.CanDoInput()</c> (A/Character.cs:1754) gates the movement and use buttons
 /// (A/CharacterMovement.cs:198, A/CharacterInput.cs:212); the pause button still works.</summary>

@@ -181,23 +181,6 @@ public class LoadingLooksTests
         Assert.True(ink.Max > 0.05f);
     }
 
-    [Theory]
-    [InlineData(1f)]
-    [InlineData(2.03f)]
-    public void ArcRadius_KeepsTheArcAtItsPlaceHoweverLargeTheLetters(float letters)
-    {
-        // The text's transform is scaled by its growth, so the drawn radius is the set one times that growth.
-        var drawn = LoadingLooks.ArcRadius(1200f, letters) * letters;
-        Assert.Equal(1200f * LoadingLooks.TextArcGrowth, drawn, 0.01f);
-    }
-
-    [Fact]
-    public void ArcRadius_LeavesABadScaleAlone()
-    {
-        Assert.Equal(1200f, LoadingLooks.ArcRadius(1200f, 0f));
-        Assert.Equal(1200f, LoadingLooks.ArcRadius(1200f, float.NaN));
-    }
-
     [Fact]
     public void PlaneScale_GrowsThePlaneToItsShareOfTheGlobe()
     {

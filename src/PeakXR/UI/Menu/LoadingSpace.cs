@@ -686,7 +686,11 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
                 continue;
             var t = text.transform;
             var units = text.fontSize * Mathf.Abs(t.lossyScale.y) / rootScale;
-            var k = ReadableText.Grow(units * layout.MetersPerUnit, PanelDistance, MaxTextGrowth);
+            // The flight's arc grows by its own measure: its size is not known yet, since the text is still empty and
+            // sizes itself to what it holds.
+            var k = text.TryGetComponent<CircularTextMeshPro>(out _)
+                ? LoadingLooks.TextArcGrowth
+                : ReadableText.Grow(units * layout.MetersPerUnit, PanelDistance, MaxTextGrowth);
             if (k <= 1.01f)
                 continue;
             grown.Add(t);

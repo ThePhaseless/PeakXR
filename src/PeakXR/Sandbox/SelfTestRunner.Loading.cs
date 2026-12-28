@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Peak.Network;
 using PeakXR.Core;
@@ -342,6 +343,7 @@ internal sealed partial class SelfTestRunner
     float marksSeconds;
     float marksDegrees;
     float flightRoomSeconds = -1f;
+    float flightLoadClip = -1f;
     int flightHolds;
     bool flightHeldAfter;
 
@@ -383,6 +385,13 @@ internal sealed partial class SelfTestRunner
                 }
             }
             part = space.Shown ? space.Flight(out clip) : FlightPart.None;
+            // The level's own load is under way: from here on it may be held (SceneHold).
+            if (
+                flightLoadClip < 0f
+                && part == FlightPart.In
+                && PhotonNetwork.LevelLoadingProgress is > 0f and < 1f
+            )
+                flightLoadClip = clip;
             var sky = space.Planetarium;
             if (part != FlightPart.None && sky.PlaneGraphic != null)
             {
@@ -415,13 +424,16 @@ internal sealed partial class SelfTestRunner
     string FlightFault(out string note)
     {
         note = F(
-            $"flight: longest frame while the plane flew {flightLongestMs:0} ms at clip {flightLongestClip:0.00}, plane seen to {flightFill:0.00} of the route, longest frame of the clip {flightStallMs:0} ms at {flightStallClip:0.00}, scene held {flightHolds} time(s), question marks {marksSeconds:0.0} s live at {marksDegrees:0.0} deg, room gone {flightRoomSeconds:0.0} s after the load"
+            $"flight: longest frame while the plane flew {flightLongestMs:0} ms at clip {flightLongestClip:0.00}, plane seen to {flightFill:0.00} of the route, longest frame of the clip {flightStallMs:0} ms at {flightStallClip:0.00}, level load started at clip {flightLoadClip:0.00}, held {flightHolds} time(s), question marks {marksSeconds:0.0} s live at {marksDegrees:0.0} deg, room gone {flightRoomSeconds:0.0} s after the load"
         );
         return !flightSeen ? "no flight screen seen"
             : flightLongestMs > FlightStallMs ? "the plane stood still in its flight"
             : flightFill < 0.7f ? "the plane was not seen to the end of its flight"
             : marksDegrees < MinMarkDegrees ? "the question marks are too small"
             : marksSeconds < 1f ? "the question marks showed for under 1 s"
+            // Alone in the room and loading before the marks stand: the level has to wait for them.
+            : flightHolds == 0 && flightLoadClip is >= 0f and < FlightClip.MarksUp - 0.2f
+                ? "the level was not held for the flight"
             : flightHeldAfter ? "a scene was still held after the load"
             : flightRoomSeconds < 0f || flightRoomSeconds > FlightClip.RoomLimit + 0.7f
                 ? "the flight room outstayed its limit"
@@ -656,7 +668,10 @@ internal sealed partial class SelfTestRunner
                 if (game >= 0.5f && share < LoadingLooks.PlaneShare * 0.9f)
                     fails.Add(F($"{type}: plane {share:0.00} of the globe wide"));
                 if (at >= PlaneHoldShots[^1])
+                {
                     JudgeMarks(space, plane.rectTransform, type, fails, line);
+                    JudgeArc(space, type, fails, line);
+                }
             }
         }
         notes.Add(line.ToString());
@@ -702,9 +717,101 @@ internal sealed partial class SelfTestRunner
             );
     }
 
+    /// <summary>The LOADING arc in every language its font can write: from end to end it stays over the route, as in the
+    /// flat game, and its letters are readable. The text is set as LoadingScreenAnimation.cs:27-51 does, with as much of
+    /// it as the clip ever shows; the game writes its own again in its next Update.</summary>
+    static void JudgeArc(
+        LoadingSpace space,
+        LoadingScreen.LoadingScreenType type,
+        List<string> fails,
+        StringBuilder line
+    )
+    {
+        var screen = FindAnyObjectByType<LoadingScreen>();
+        var arc = screen != null ? screen.GetComponentInChildren<CircularTextMeshPro>() : null;
+        var end = screen != null ? screen.transform.Find("Bar/BarEnd") : null;
+        var pivot = space.Planetarium.Pivot;
+        if (arc == null || end == null || pivot == null)
+        {
+            fails.Add($"{type}: no LOADING arc or route");
+            return;
+        }
+        var text = arc.GetComponent<TMP_Text>();
+        var toEnd =
+            screen.transform.InverseTransformPoint(end.position)
+            - screen.transform.InverseTransformPoint(pivot.position);
+        float route = Mathf.Abs(Mathf.Atan2(toEnd.x, toEnd.y) * Mathf.Rad2Deg);
+        float widest = 0f,
+            smallest = float.MaxValue;
+        string widestIn = "none",
+            smallestIn = "none",
+            unread = "";
+        var was = LocalizedText.CURRENT_LANGUAGE;
+        foreach (LocalizedText.Language language in Enum.GetValues(typeof(LocalizedText.Language)))
+        {
+            // Swaps the font's Chinese fallback too (LocalizedText.cs:507-517).
+            LocalizedText.SetLanguage((int)language);
+            var word = LocalizedText.GetText("LOADING");
+            if (
+                string.IsNullOrEmpty(word)
+                || !text.font.HasCharacters(
+                    word,
+                    out _,
+                    searchFallbacks: true,
+                    tryAddCharacter: true
+                )
+            )
+            {
+                unread += " " + language;
+                continue;
+            }
+            int times =
+                language == LocalizedText.Language.SimplifiedChinese ? 4
+                : language is LocalizedText.Language.Korean or LocalizedText.Language.Japanese ? 3
+                : 5;
+            var whole = string.Concat(Enumerable.Repeat(word + "...", times));
+            int length = times == 5 ? 50 : whole.Length;
+            text.text = whole.Substring(
+                0,
+                Mathf.Min(whole.Length, Mathf.RoundToInt(length * space.Planetarium.FillNow))
+            );
+            text.ForceMeshUpdate();
+            float side = 0f;
+            var info = text.textInfo;
+            for (int i = 0; i < info.characterCount; i++)
+            {
+                var letter = info.characterInfo[i];
+                if (!letter.isVisible)
+                    continue;
+                var vertices = info.meshInfo[letter.materialReferenceIndex].vertices;
+                for (int k = 0; k < 4; k++)
+                {
+                    var v = vertices[letter.vertexIndex + k];
+                    side = Mathf.Max(side, Mathf.Abs(Mathf.Atan2(v.x, v.y) * Mathf.Rad2Deg));
+                }
+            }
+            if (side > widest)
+                (widest, widestIn) = (side, language.ToString());
+            float size = space.ArtAngles().Text;
+            if (size < smallest)
+                (smallest, smallestIn) = (size, language.ToString());
+        }
+        LocalizedText.SetLanguage((int)was);
+        line.Append(
+            F(
+                $", LOADING arc to {widest:0.0} deg each side at most ({widestIn}), the route's end {route:0.0}; its letters {smallest:0.00} deg at least ({smallestIn}); not in its font:{(unread.Length > 0 ? unread : " none")}"
+            )
+        );
+        // Flat, the text ends 2 degrees short of the route's end (29.3 against 31.4, measured in a picture).
+        if (widest > route)
+            fails.Add(F($"{type}: the LOADING arc runs {widest - route:0.0} deg past the route"));
+        if (smallest < ReadableText.MinDegrees * 0.95f)
+            fails.Add(F($"{type}: LOADING letters {smallest:0.00} deg in {smallestIn}"));
+    }
+
     /// <summary>
     /// vr.05d: the flight screen after a load far shorter than its clip, opened as vr.05b does. Left alone, the room
-    /// stays until the clip has faded out, with the scout's input off. Killed by the game
+    /// stays until the clip has faded out, with the scout's input off, nothing else blackening it, and through a recenter. Killed by the game
     /// (<c>LoadingScreenHandler.KillCurrentLoadingScreen</c>, LoadingScreenHandler.cs:46), or followed by another load,
     /// it goes at once.
     /// </summary>
@@ -731,11 +838,32 @@ internal sealed partial class SelfTestRunner
         float over = Now;
         if (canDoInput.Invoke(c, null) is true)
             fails.Add("alone: the scout takes input behind the room");
+        // A recenter puts the screen back as the game made it and adopts it again later in the frame. Whoever asks in
+        // between must still see the flight, or a level it holds would wake (SceneHold).
+        space.Release();
+        if (space.Flight(out _) != FlightPart.In)
+            fails.Add("alone: the flight is lost while the screen is taken back");
+        yield return null;
+        VRRig.Instance.Recenter();
         var part = FlightPart.None;
         float clip = 0f;
+        bool dimmed = false;
         while (space.Shown && Now - over < 10f)
         {
             part = space.Flight(out clip);
+            // The scout under the room recenters behind a blink, which the room shows too.
+            if (
+                !dimmed
+                && Now - over > 1.5f
+                && part is (FlightPart.In or FlightPart.Loop)
+                && VRFade.Target > 0.01f
+            )
+            {
+                dimmed = true;
+                fails.Add(
+                    F($"alone: the room dims at clip {part} {clip:0.00}, by {VRFade.Holder}")
+                );
+            }
             yield return null;
         }
         notes.Add(

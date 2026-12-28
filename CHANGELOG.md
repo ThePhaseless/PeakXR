@@ -39,7 +39,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ### Fixed
 
-- The flight to the island plays to its end in VR. The loading room used to close as soon as the level was ready, so on a fast PC you never saw the question marks that take the plane's place. Now it stays until the flight has faded out, as on the flat screen, which puts you on the beach about 3 s later than before. Your scout does not react to the sticks until you see it. (#231)
+- The flight to the island plays to its end in VR. The loading room used to close as soon as the level was ready, so on a fast PC you never saw the question marks that take the plane's place. Now it stays until the flight has faded out, as on the flat screen, which puts you on the beach about 3 s later than before. After a load your scout does not react to the sticks until you see it. (#231)
 - The long stop while the level wakes no longer freezes the plane in mid-air: it now falls on the question marks. If you host for friends, the level still wakes as soon as it is loaded, because they wait for you, and the stop can hit the plane. (#434)
 - The question marks, the red route and its dots are as much larger as the plane, and the LOADING text runs just over the route again. (#231)
 - From a rope, vine or chain to the rock: close your free hand on the rock, then let the line go, and that hand holds you. Before, the grip on the rock was lost without a sign and you fell.

@@ -14,10 +14,10 @@ namespace PeakXR.UI.Menu;
 /// added after it, top toward the viewer, so that arc flies in front of the globe. Anything on the far half fades, so
 /// it never shows through the globe. The plane grows to <see cref="LoadingLooks.PlaneShare"/> of the globe: drawn at
 /// its own size it is a speck once the screen is fitted. The question marks that take its place, the route line and
-/// the route's end dots grow with it, so they keep the proportions of the flat screen, and the LOADING arc runs just
-/// over them. Nothing is renamed or reparented, since the Animator binds by path. Offsets are written once at adoption;
-/// the tilt, the fade and the plane's size every frame, because the game rewrites that rotation every frame and the
-/// Animator may write the scale.
+/// the route's end dots grow with it, so they keep the proportions of the flat screen, and the LOADING arc with its
+/// letters by <see cref="LoadingLooks.TextArcGrowth"/>, just over them. Nothing is renamed or reparented, since the
+/// Animator binds by path. Offsets are written once at adoption; the tilt, the fade and the plane's size every frame,
+/// because the game rewrites that rotation every frame and the Animator may write the scale.
 /// </summary>
 internal sealed class LoadingPlanetarium
 {
@@ -44,11 +44,11 @@ internal sealed class LoadingPlanetarium
     private readonly List<Transform> stars = new();
     private readonly List<float> starZ = new();
     private Transform questionMarks;
+
+    // Kept through Undo: a recenter takes the screen back and adopts it again later in the frame, and the clip plays on.
     private Animator animator;
     private readonly List<Transform> routeParts = new();
     private readonly List<ProceduralImage> routeLines = new();
-    private CircularTextMeshPro arc;
-    private float arcRadius;
     private readonly List<Graphic> orbiting = new();
     private readonly List<Vector3> orbitLocal = new();
     private readonly List<float> orbitAlpha = new();
@@ -217,7 +217,6 @@ internal sealed class LoadingPlanetarium
     public void Adopt(Transform root, LoadingLayout layout, float panelDistance, float eyeHeight)
     {
         AddExtraLand(root);
-        HugRoute(root);
         var mpu = layout.MetersPerUnit;
         if (mpu <= 0f)
             return;
@@ -298,17 +297,6 @@ internal sealed class LoadingPlanetarium
             );
         else
             LogOrbit(plane.localPosition);
-    }
-
-    /// <summary>The LOADING text has grown about the globe's centre to be readable, which also threw its arc far over the
-    /// route: back to just over it, with the letters as large (<see cref="LoadingLooks.ArcRadius"/>).</summary>
-    private void HugRoute(Transform root)
-    {
-        arc = root.GetComponentInChildren<CircularTextMeshPro>(true);
-        if (arc == null)
-            return;
-        arcRadius = arc.Radius;
-        arc.Radius = LoadingLooks.ArcRadius(arcRadius, arc.transform.localScale.y);
     }
 
     /// <summary>The question marks, the route's two dots and its line (Bar and Bar Fill, rings of BorderWidth 7.2 on a
@@ -481,8 +469,6 @@ internal sealed class LoadingPlanetarium
         foreach (var line in routeLines)
             if (line != null)
                 line.BorderWidth /= planeK;
-        if (arc != null)
-            arc.Radius = arcRadius;
         if (Pivot != null && orbiting.Count > 0)
             Pivot.localEulerAngles = new Vector3(0f, 0f, Pivot.localEulerAngles.z);
         for (int i = 0; i < orbiting.Count; i++)
@@ -514,8 +500,6 @@ internal sealed class LoadingPlanetarium
         planeK = 1f;
         routeParts.Clear();
         routeLines.Clear();
-        arc = null;
-        animator = null;
         QuestionMark = null;
         stars.Clear();
         starZ.Clear();

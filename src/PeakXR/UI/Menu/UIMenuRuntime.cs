@@ -314,24 +314,19 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     {
         destination.Ended();
         space.ClearDestination();
-        // Lying on the sand at run start (ui.runflow Fade mode) would be black: the room stays up instead.
-        // ui.runflow ends BeachWaking within BeachWake.Budget; the deadline only guards a runtime gone missing.
-        // The flight plays to its own end, as on the flat screen, which the game keeps up for 6 s from here.
+        // The flight plays to its own end and fades out with it, as on the flat screen, which the game keeps up for 6 s
+        // from here. Lying on the sand at run start (ui.runflow Fade mode) would be black for longer than that: the room
+        // stays up and lit instead, without its screen once the game takes it away. ui.runflow ends BeachWaking within
+        // BeachWake.Budget; the deadline only guards a runtime gone missing.
         var ended = Time.unscaledTime;
-        var dim = 0f;
         while (space.Shown)
         {
             var since = Time.unscaledTime - ended;
             var flight = space.Flight(out var clip);
-            if (
-                !(cfg.LoadingSpace.Value && FlightClip.RoomStays(flight, clip, since))
-                && !(RunFlowRuntime.BeachWaking && since < BeachWake.Budget)
-            )
+            var waking = RunFlowRuntime.BeachWaking && since < BeachWake.Budget;
+            if (!waking && !(cfg.LoadingSpace.Value && FlightClip.RoomStays(flight, clip, since)))
                 break;
-            // Once the clip has faded out it stays black, also when its screen is gone.
-            dim = Mathf.Max(dim, FlightClip.Dim(flight, clip));
-            if (dim > 0f)
-                VRFade.Set(loadOwner, dim);
+            VRFade.Set(loadOwner, waking ? 0f : FlightClip.Dim(flight, clip));
             yield return null;
         }
         VRFade.Set(loadOwner, 1f);
