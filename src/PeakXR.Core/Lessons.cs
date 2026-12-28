@@ -85,8 +85,8 @@ public static class LessonTable
     public const string EndLesson = "End lesson";
     public const string Leave = "Leave";
 
-    /// <summary>The hint while a palm is held out to the friend before there is a web: a title, then how.</summary>
-    public const string LowerHand = "Lower your hand\nThen hold your palm out to them.";
+    /// <summary>The hint while a hand reaches for the friend before there is a web: a title, then how.</summary>
+    public const string LowerHand = "Lower your hand\nOpen it, then hold your palm out to them.";
 
     /// <summary>How often a step was done, of how often it is to be.</summary>
     public const string Count = "{done} / {times}";

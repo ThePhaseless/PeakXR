@@ -158,7 +158,8 @@ internal sealed class LessonTeam : LessonStation
                     !seen
                     && !webbed
                     && (
-                        SocialHands.HeldOutTo(Friend, true) || SocialHands.HeldOutTo(Friend, false)
+                        SocialHands.Instance.HeldOutTo(Friend, true)
+                        || SocialHands.Instance.HeldOutTo(Friend, false)
                     );
                 // Until it holds: the game refuses any status for a moment after a warp.
                 if (!stillOut && !seen && !webbed)

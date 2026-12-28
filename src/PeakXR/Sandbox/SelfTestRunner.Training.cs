@@ -1067,14 +1067,15 @@ internal sealed partial class SelfTestRunner
     IEnumerator StandBefore(Item item, Vector3 side, float back)
     {
         float step = back;
-        for (int tries = 0; tries < 3; tries++)
+        for (int tries = 0; tries < 4; tries++)
         {
             yield return WarpTo(item.Center() + side * step);
             yield return TurnToward(item.Center(), "at the item");
             float over = FlatDistance(VRRig.Instance.Head.position, item.Center()) - back;
-            if (over < 0.1f)
+            // Nor on top of it.
+            if (over < 0.1f && over > 0.25f - back)
                 break;
-            Plugin.Log.LogInfo(F($"[selftest] {over:0.00} m too far off {item.name}: a step in"));
+            Plugin.Log.LogInfo(F($"[selftest] {over:0.00} m too far off {item.name}: a step"));
             step -= over;
         }
     }
@@ -1383,7 +1384,7 @@ internal sealed partial class SelfTestRunner
                         yield return StandAtRope();
                 }
                 if (stepOk)
-                    yield return RopeToRock(time % 2 == 0 ? left : !left, done);
+                    yield return RopeToRock(time % 2 == 0 ? left : !left, ledge: time == 2, done);
                 break;
             case "piton":
                 yield return SetPiton(left, done);
@@ -1487,7 +1488,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>On the rope with the <paramref name="hold"/> hand and up it, off the ground; the other hand closes on the rock beside
     /// it, which completes nothing yet; then the first lets the rope go.</summary>
-    IEnumerator RopeToRock(bool hold, Func<bool> done)
+    IEnumerator RopeToRock(bool hold, bool ledge, Func<bool> done)
     {
         var c = Character.localCharacter;
         yield return GrabRope(hold);
@@ -1495,6 +1496,25 @@ internal sealed partial class SelfTestRunner
             yield break;
         yield return PullDown(hold, 0.3f, 0.6f);
         yield return Wait(0.8f);
+        // The grab sets the rope swinging, which carries the player past a hand's reach of the rock and back.
+        float still = Now;
+        yield return WaitFor(
+            () =>
+            {
+                if (
+                    c.data.avarageVelocity.magnitude > 0.15f
+                    || !Terrain(VRRig.Instance.Head.position, LessonClimbing.Outward, 0.85f, out _)
+                )
+                    still = Now;
+                return Now > still + 0.7f;
+            },
+            12f
+        );
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.703: hangs still {Now - still:0.0} s, {c.data.avarageVelocity.magnitude:0.00} m/s"
+            )
+        );
         yield return TakeRockFromLine(!hold, LessonClimbing.Outward);
         if (!stepOk)
             yield break;
@@ -1505,13 +1525,39 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        GameObject step = null;
+        if (ledge)
+        {
+            // Ground right under the feet, so they touch down before the 0.2 s to the take are over.
+            float foot = Mathf.Min(
+                HostPart(c, BodypartType.Foot_L).y,
+                HostPart(c, BodypartType.Foot_R).y
+            );
+            step = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            spawned.Add(step);
+            step.name = "PeakXR_TestLedge";
+            step.layer = LayerMask.NameToLayer("Map");
+            step.transform.position = new Vector3(c.Center.x, foot - 0.25f, c.Center.z);
+            step.transform.localScale = new Vector3(0.8f, 0.2f, 0.8f);
+            Physics.SyncTransforms();
+        }
         yield return GripTo(hold, 0f, 0.1f);
+        bool touched = false;
         yield return Until(
-            () => c.data.isClimbing,
+            () =>
+            {
+                touched |= !c.data.isRopeClimbing && c.data.isGrounded;
+                return c.data.isClimbing;
+            },
             1f,
             "the hand on the rock does not take it as the rope is let go: "
                 + PhysicalInteraction.LastGripNote
         );
+        Plugin.Log.LogInfo($"[selftest] vr.703: ledge {ledge}, on it before the rock {touched}");
+        if (stepOk && ledge && !touched)
+            Fail("set-up: the feet do not touch down before the hand takes the rock");
+        if (step != null)
+            Destroy(step);
     }
 
     /// <summary>Hand over hand up <see cref="testRope"/> until <paramref name="done"/>.</summary>
@@ -2118,9 +2164,11 @@ internal sealed partial class SelfTestRunner
                 yield return WarpTo(stand);
                 yield return TurnToward(friend.Center, "at the friend");
                 LookAtPoint(friend.Center);
-                // The palm stays out: PlayLesson sees that this frees nobody a second time.
+                // The hand closes in the reach and stays out: PlayLesson sees that this frees nobody a second time.
                 bool hand = time % 2 == 0 ? left : off;
                 yield return ReachOutCatches(hand, friend, () => ReachOutPose(hand, friend.Center));
+                if (stepOk)
+                    yield return GripTo(hand, 1f, 0.1f);
                 EndGlance();
                 break;
             case "carry":
@@ -2149,6 +2197,17 @@ internal sealed partial class SelfTestRunner
     static bool ToldToLower() =>
         CoachPlate(VRInput.LeftHanded, out var plate) && plate.Text == LessonTable.LowerHand;
 
+    /// <summary>For longer than a reach outlasts its friend's trouble (<see cref="PalmReach.HelpGrace"/>): no web, and the
+    /// hint.</summary>
+    IEnumerator StillReaches(Character friend, string how)
+    {
+        yield return WaitFor(() => Webbed(friend), PalmReach.HelpGrace + 0.2f);
+        if (Webbed(friend))
+            Fail("a new web on the friend with " + how);
+        else if (!ToldToLower())
+            Fail("no hint to lower the hand with " + how);
+    }
+
     /// <summary>With the hands at rest the web comes, or, where that rest reaches for the friend by itself, the hint to lower
     /// them; lowered then, the web comes. Never a wait without either.</summary>
     IEnumerator WebOrLower(Character friend)
@@ -2167,16 +2226,28 @@ internal sealed partial class SelfTestRunner
             yield return Until(() => Webbed(friend), 3f, "no web on the friend");
     }
 
-    /// <summary>After a go at the web: no new one while the palm is still held out, and the hint says to lower it. Then both hands
+    /// <summary>After a go at the web: no new one while the hand still reaches, and the hint says to lower it: closed since the
+    /// reach with the arm out, then drawn in, and out again with the palm open. Then both hands
     /// rest as a player's do, their arms still out: ahead at the waist, or sitting with them on the thighs.</summary>
     IEnumerator LowerToRest(int times)
     {
         var friend = DummyFriend.Body;
         if (times < 3)
         {
-            yield return Until(ToldToLower, 2f, "no hint to lower the hand held out");
-            if (stepOk && Webbed(friend))
-                Fail("a new web on the friend while the palm is held out");
+            // The one of the go just done (DoTeamStep).
+            bool hand = times % 2 == 1 ? VRInput.LeftHanded : !VRInput.LeftHanded;
+            yield return StillReaches(friend, "the fist held out");
+            if (stepOk)
+                yield return ReachOutPark();
+            if (stepOk)
+                yield return StillReaches(friend, "the fist drawn in");
+            if (!stepOk)
+                yield break;
+            ReachOutPose(hand, friend.Center);
+            yield return null;
+            Script(hand).Grip = 0f;
+            yield return Wait(0.3f);
+            yield return StillReaches(friend, "the open palm held out");
             if (!stepOk)
                 yield break;
         }
