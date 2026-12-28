@@ -7,7 +7,10 @@ using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
 using PeakXR.VR;
 using Photon.Pun;
+using TMPro;
 using UnityEngine;
+using Zorro.Core;
+using Zorro.UI.Modal;
 
 namespace PeakXR.UI.Guide;
 
@@ -209,6 +212,8 @@ internal sealed class TrainingRun : MonoBehaviour
         campBoard?.Destroy();
         island?.Destroy();
         kit?.Destroy();
+        if (stage is Stage.Island or Stage.Leaving)
+            FreshRunData();
         // Last, and guarded: these reach the game's network objects, and the scene may be half torn down.
         try
         {
@@ -281,6 +286,8 @@ internal sealed class TrainingRun : MonoBehaviour
             WaitForTitle();
             return true;
         }
+        if (stage != Stage.ToTitle)
+            CloseConnectionPopup();
         if (island == null)
         {
             if (!VRSession.Active)
@@ -314,6 +321,27 @@ internal sealed class TrainingRun : MonoBehaviour
         Plugin.Log.LogInfo("[ui.guide] training island: " + gone);
         Leave();
         return true;
+    }
+
+    /// <summary>The title's question whether to connect again or play offline (MainMenuPageHandler.cs:93,
+    /// MainMenuMainPage.cs:364) outlives the title, and it can still come while Play Solo loads. The visit is offline
+    /// already, which is what PLAY OFFLINE sets. Back at the title the game asks again when it cannot connect. Any other
+    /// popup stays: closing the one about an old version quits the game (MainMenuPageHandler.cs:63).</summary>
+    private static void CloseConnectionPopup()
+    {
+        if (!Modal.IsOpen)
+            return;
+        var title = Modal.Instance.headerParent.GetComponentInChildren<TMP_Text>();
+        if (
+            title == null
+            || (
+                title.text != LocalizedText.GetText("FAILEDTOCONNECT")
+                && title.text != LocalizedText.GetText("PLAYOFFLINE")
+            )
+        )
+            return;
+        Modal.CloseModal();
+        Plugin.Log.LogInfo("[ui.guide] connection popup closed: the training island is offline");
     }
 
     private void GiveUp(string why)
@@ -403,8 +431,20 @@ internal sealed class TrainingRun : MonoBehaviour
         if (settled < ArrivalSettle || placing)
             return;
         GuideFeature.InAirport(c.refs.afflictions) = false;
+        FreshRunData();
         stage = Stage.Island;
         Plugin.Log.LogInfo("[ui.guide] training island open");
+    }
+
+    /// <summary>The game counts opened suitcases, shot ropes and the like per run in tables it only makes when a scout
+    /// starts on a level (CharacterSpawner.cs:232); in the airport before the first run there are none, and the count
+    /// throws (AchievementManager.cs:616, :646). Made anew after the visit too, so nothing counted here is left when the
+    /// progress guard goes.</summary>
+    private static void FreshRunData()
+    {
+        var counts = Singleton<AchievementManager>.Instance;
+        if (counts != null)
+            counts.InitRunBasedValues();
     }
 
     private void WaitForTitle()

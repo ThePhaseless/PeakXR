@@ -38,6 +38,13 @@ public class TrainingIslandTests
         Assert.True(max - min < 0.02f, $"ground varies by {max - min} m");
     }
 
+    [Fact]
+    public void Island_LiesClearOfTheFogAtTheWorldsSides()
+    {
+        float side = MathF.Abs(TrainingIsland.Centre.X) + TrainingIsland.EdgeRadius;
+        Assert.True(side < TrainingIsland.ClearSide, $"the ground reaches x {side}");
+    }
+
     [Theory]
     [InlineData(0f, 1.2f)]
     [InlineData(17f, 1.2f)]

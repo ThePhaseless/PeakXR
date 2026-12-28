@@ -18,8 +18,13 @@ public readonly record struct ArrowField(Vector2 Centre, Vector2 Size, float Til
 /// </summary>
 public static class TrainingIsland
 {
-    /// <summary>The island's middle at sea level in the airport scene: above the hall, inside its light volume.</summary>
-    public static readonly Vector3 Centre = new(130f, 60f, 250f);
+    /// <summary>The island's middle at sea level in the airport scene: above the hall, inside its light volume, and in the
+    /// middle between the game's two walls of fog (<see cref="ClearSide"/>).</summary>
+    public static readonly Vector3 Centre = new(0f, 60f, 300f);
+
+    /// <summary>The game's screen fog (shader <c>GD/ScreenFog</c>) also grows with the world's x, whatever the distance to
+    /// the eye: none up to 100 m to either side, all white from 155 m on.</summary>
+    public const float ClearSide = 100f;
 
     /// <summary>Height of the flat ground.</summary>
     public const float Plateau = 1.2f;

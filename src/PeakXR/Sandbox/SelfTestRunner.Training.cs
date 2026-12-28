@@ -89,7 +89,14 @@ internal sealed partial class SelfTestRunner
         // Character.WarpPlayer, when a warp cuts off another (Character.cs:1915).
         if (text.Contains("new warp before the old one", StringComparison.Ordinal))
             doubleWarps++;
-        if (type == LogType.Exception)
+        // The game's own, once whenever a room is left by its quit, with or without an island (vr.541-leave-void has it
+        // too): the player goes a frame before the scout, and GUIManager.UpdateItems (GUIManager.cs:1141-1147) then hands
+        // InventoryItemUI.SetItem a null it does not take (InventoryItemUI.cs:78-83).
+        var c = Character.localCharacter;
+        bool roomLeft =
+            (c == null || c.player == null)
+            && stack.Contains("InventoryItemUI.SetItem", StringComparison.Ordinal);
+        if (type == LogType.Exception && !roomLeft)
             exceptionsSeen++;
     }
 
@@ -136,6 +143,11 @@ internal sealed partial class SelfTestRunner
         if (TrainingRun.Current == null)
         {
             Fail("the visit ended before the island opened (see the [ui.guide] lines)");
+            yield break;
+        }
+        if (ConnectFailedPopup() != null)
+        {
+            Fail("the title's connection popup hangs over the island");
             yield break;
         }
         BeginHands();
@@ -360,7 +372,8 @@ internal sealed partial class SelfTestRunner
         string where = lesson?.ToString() ?? "campfire";
         int before = run.Placements,
             step = run.Flow.Index;
-        var sea = IslandBuild.World(-14f, 25f);
+        // Past the shallows, where a scout still stands with the body's centre out of the water.
+        var sea = IslandBuild.World(-16f, 28f);
         sea.y = TrainingIsland.Centre.Y - 0.6f;
         SandboxActions.Warp(c, sea);
         yield return WaitFor(() => !c.warping, 3f);
@@ -706,6 +719,8 @@ internal sealed partial class SelfTestRunner
         if (between <= 0f)
             fails.Add(F($"the plates under the orbs overlap by {-between:0.00} m"));
         JudgeBoard(board, "largest text", fails, notes);
+        // The lesson runs from the landing on, the warp's fade a little longer.
+        yield return WaitFor(() => ViewClear, 3f);
         yield return ShotAt("vr-701-large", CentreOf(board.Plate.transform));
         yield return PressBoardOrb(
             board.Cross,
@@ -856,8 +871,14 @@ internal sealed partial class SelfTestRunner
                 yield return TurnToward(campfire, "to set it down");
                 yield return MoveTo(left, () => ChestFront(), 0.4f);
                 yield return Wait(0.3f);
+                string hold =
+                    $"grip {PhysicalInteraction.HandAction(left)}, lets go of it {PhysicalInteraction.GripHolds(left)}, taken by {PhysicalInteraction.HeldReleaseTaker(left, out _)?.GetType().Name ?? "nothing"}, {StanceNote()}";
                 yield return GripTo(left, 0f, 0.4f);
-                yield return Until(() => HeldItem() == null, 2f, "the open hand keeps the apple");
+                yield return Until(
+                    () => HeldItem() == null,
+                    2f,
+                    $"the open hand keeps the apple ({hold}; cue {UI.Affordances.Affordance.LastReason})"
+                );
                 break;
             case "from-sand":
                 yield return TakeApple(left, onSand: true);
@@ -945,10 +966,15 @@ internal sealed partial class SelfTestRunner
         yield return WarpTo(last + Flat(stand - last) * back);
         yield return TurnToward(last, "at the item");
         yield return OpenFirst(left);
-        yield return ReachDown(
-            left,
-            () => item != null && item.itemState == ItemState.Ground ? last = item.Center() : last,
-            0.6f
+        // Bending in over it too: a suitcase keeps the body off what lies in it.
+        yield return Sampled(
+            ReachDown(
+                left,
+                () =>
+                    item != null && item.itemState == ItemState.Ground ? last = item.Center() : last,
+                0.6f
+            ),
+            () => LeanToFollow(left)
         );
         if (OverReach(left) is { } far)
         {
@@ -1034,6 +1060,10 @@ internal sealed partial class SelfTestRunner
     const float RopeEndLow = 0.4f;
     const float RopeEndHigh = 1.4f;
 
+    /// <summary>The game takes a segment up to 39 degrees off the vertical; a rope that hangs still has none near
+    /// that.</summary>
+    const float RopeSlantMost = 25f;
+
     /// <summary>
     /// vr.703: Climbing from its row in Help. The rope hangs down the rock, spooled out and off the sand, 7 s after the
     /// start. Scripted hands climb the rock, climb the rope, set a piton and hang from it, each step done only by its own
@@ -1065,6 +1095,7 @@ internal sealed partial class SelfTestRunner
         var run = TrainingRun.Current;
         yield return Wait(7f);
         JudgeRope(fails, notes);
+        Plugin.Log.LogInfo("[selftest] vr.703: " + string.Join("; ", notes));
         var beside =
             (
                 CentreOf(run.Board.Plate.transform)
@@ -1150,11 +1181,20 @@ internal sealed partial class SelfTestRunner
             nearest = Mathf.Min(nearest, gap);
             farthest = Mathf.Max(farthest, gap);
         }
+        // Hanging still, every segment a hand reaches for can be taken (RopeSegment.IsInteractible, RopeSegment.cs:49-58).
+        float slant = testRope
+            .GetRopeSegments()
+            .Max(segment => Vector3.Angle(segment.up, Vector3.up));
         string note = F(
-            $"rope of {testRope.SegmentCount} segments: end {end:0.00} m over the ground, {nearest:0.00} to {farthest:0.00} m before the rock"
+            $"rope of {testRope.SegmentCount} segments: end {end:0.00} m over the ground, {nearest:0.00} to {farthest:0.00} m before the rock, at most {slant:0} deg off the vertical"
         );
         notes.Add(note);
-        if (end is < RopeEndLow or > RopeEndHigh || nearest < -0.1f || farthest > 1f)
+        if (
+            end is < RopeEndLow or > RopeEndHigh
+            || nearest < -0.1f
+            || farthest > 1f
+            || slant > RopeSlantMost
+        )
             fails.Add(note);
     }
 

@@ -24,9 +24,17 @@ internal sealed class LessonClimbing : LessonStation
     /// <summary>What stays free between the rope's end and the ground.</summary>
     private const float RopeClear = 0.5f;
 
-    /// <summary>Length of one rope segment (m): <c>Rope.spacing</c> 0.75 is in the space of a segment scaled to 0.35, and
-    /// the game itself counts 17 m for 40 of them (BrokenRopeCheck.cs:16).</summary>
-    private const float SegmentLength = 0.425f;
+    /// <summary>From one rope segment's middle to the next (m): <c>Rope.spacing</c> 0.75 plus the joint's 0.5, in the space of
+    /// a segment scaled to 0.35. The game itself counts 17 m for 40 of them (BrokenRopeCheck.cs:16).</summary>
+    private const float SegmentLength = 0.4375f;
+
+    /// <summary>From the last segment's middle to its end (m).</summary>
+    private const float SegmentHalf = 0.35f;
+
+    /// <summary>The share of the newest segment that is spooled out. The game puts a new one in under the topmost and lowers
+    /// it by the fraction of <c>Rope.Segments</c> (Rope.cs:174-182): with none it stays above the topmost and in the way of the
+    /// next one, and the rope hangs 0.5 m shorter and bent.</summary>
+    private const float SpooledOut = 0.99f;
 
     private const float RockRise = 1.5f;
     private const float RopeRise = 1f;
@@ -123,7 +131,8 @@ internal sealed class LessonClimbing : LessonStation
             return;
         }
         float hangs = anchor.anchor.anchorPoint.position.y - ground.y - RopeClear;
-        anchor.ropeSegmentLength = Mathf.Floor(hangs / SegmentLength);
+        anchor.ropeSegmentLength =
+            1f + Mathf.Floor((hangs - SegmentHalf) / SegmentLength) + SpooledOut;
         anchor.SpawnRope();
     }
 

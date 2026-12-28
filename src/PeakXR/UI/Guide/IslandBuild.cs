@@ -76,6 +76,7 @@ internal sealed class IslandBuild
         foreach (var lesson in LessonStation.Existing)
             island.Post(LessonTable.Get(lesson));
         island.Fire();
+        island.HideMountains();
         Daylight();
         return island;
     }
@@ -548,6 +549,20 @@ internal sealed class IslandBuild
         float mountain = Shader.GetGlobalFloat("FakeMountainEnabled");
         fire.LightWithoutReveal();
         Shader.SetGlobalFloat("FakeMountainEnabled", mountain);
+    }
+
+    /// <summary>The airport's two rings of mountains (Map/mountains, Map/mountains (1)) stand past the fog: white like the
+    /// sky, with their edges left as dotted lines over the horizon. They go with the scene, so nothing is put back.</summary>
+    private void HideMountains()
+    {
+        foreach (var name in new[] { "/Map/mountains", "/Map/mountains (1)" })
+        {
+            var ring = GameObject.Find(name);
+            if (ring != null)
+                ring.SetActive(false);
+            else
+                Missing.Add(name);
+        }
     }
 
     /// <summary>Ten in the morning, and it stays so. The airport's manager goes with the scene, so nothing is put

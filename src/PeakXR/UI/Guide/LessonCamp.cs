@@ -106,7 +106,7 @@ internal sealed class LessonCamp : LessonStation
         fireSpot = Ahead(3.2f, 15f);
         Own(TrainingRun.Current.Island.Logs(fireSpot));
         PutUnlitFire();
-        PutSuitcase(Ahead(3.5f, -14f));
+        PutSuitcase(Ahead(3.3f, -28f));
     }
 
     /// <summary>Its lid opens away from the standing spot. The level's own loot tables are never asked: what it holds is set
