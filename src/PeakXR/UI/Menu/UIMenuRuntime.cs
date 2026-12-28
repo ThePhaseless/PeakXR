@@ -31,6 +31,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     private readonly HoldToConfirm skipHold = new();
     private readonly LoadDestination destination = new();
     private readonly DashboardPause dashboardPause = new();
+    private readonly SceneHold sceneHold = new();
     private bool cutPending;
 
     /// <summary>Self-test diagnostics for the last synchronous scene load (<see cref="OnSceneCut"/>): its frame,
@@ -72,6 +73,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
         LatePose.Posed -= OnBeforeRender;
         VRSession.Started -= OnVRStarted;
         VRSession.Stopped -= OnVRStopped;
+        sceneHold.Release("PeakXR's menu is gone");
     }
 
     /// <summary>VR may come up while the boot splash is already playing; a restart is not a dashboard opening.</summary>
@@ -84,6 +86,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     /// <summary>Drop every hold so a later VR restart does not come back to a black or loading headset.</summary>
     private void OnVRStopped()
     {
+        sceneHold.Release("VR stopped");
         StopAllCoroutines();
         loadRoutine = null;
         VRFade.Clear(loadOwner);
@@ -124,6 +127,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     /// headset in this frame, the last one rendered before the freeze, with the leaving void or black.</summary>
     public void OnSceneCut()
     {
+        sceneHold.Release("scene cut");
         if (!VRSession.Active || splash)
             return;
         CutFrame = Time.frameCount;
@@ -232,8 +236,18 @@ internal sealed class UIMenuRuntime : MonoBehaviour
             space.SetDestination(destination.Current);
     }
 
+    /// <summary>A scene load began (<see cref="SceneLoadPatch"/>).</summary>
+    public void OnSceneLoadAsync(AsyncOperation load)
+    {
+        if (VRSession.Active && space.Shown)
+            sceneHold.Take(load);
+    }
+
     private void LateUpdate()
     {
+        // First: nothing that fails below may leave a level waiting.
+        var flight = space.Flight(out var clip);
+        sceneHold.Tick(VRSession.Active && cfg.LoadingSpace.Value && space.Shown, flight, clip);
         FadeView.Tick();
         if (!VRSession.Active)
             return;
@@ -272,6 +286,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     /// routine never ends and <see cref="OnLoadingDone"/> never fires: leave the loading space here.</summary>
     public void OnLoadingScreenKilled()
     {
+        sceneHold.Release("loading screen gone");
         if (space.Shown || loadRoutine != null)
             Restart(ExitLoading());
     }
@@ -301,9 +316,24 @@ internal sealed class UIMenuRuntime : MonoBehaviour
         space.ClearDestination();
         // Lying on the sand at run start (ui.runflow Fade mode) would be black: the room stays up instead.
         // ui.runflow ends BeachWaking within BeachWake.Budget; the deadline only guards a runtime gone missing.
-        var until = Time.unscaledTime + BeachWake.Budget;
-        while (space.Shown && RunFlowRuntime.BeachWaking && Time.unscaledTime < until)
+        // The flight plays to its own end, as on the flat screen, which the game keeps up for 6 s from here.
+        var ended = Time.unscaledTime;
+        var dim = 0f;
+        while (space.Shown)
+        {
+            var since = Time.unscaledTime - ended;
+            var flight = space.Flight(out var clip);
+            if (
+                !(cfg.LoadingSpace.Value && FlightClip.RoomStays(flight, clip, since))
+                && !(RunFlowRuntime.BeachWaking && since < BeachWake.Budget)
+            )
+                break;
+            // Once the clip has faded out it stays black, also when its screen is gone.
+            dim = Mathf.Max(dim, FlightClip.Dim(flight, clip));
+            if (dim > 0f)
+                VRFade.Set(loadOwner, dim);
             yield return null;
+        }
         VRFade.Set(loadOwner, 1f);
         yield return WaitForBlack();
         space.Hide();

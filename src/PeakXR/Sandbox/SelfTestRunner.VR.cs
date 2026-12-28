@@ -1357,6 +1357,7 @@ internal sealed partial class SelfTestRunner
             loadError = e == null ? "timeout" : $"{e.GetType().Name}: {e.Message}";
         StartCoroutine(Guard(WatchLoading(), Now + 300f, Failed));
         StartCoroutine(Guard(SampleLoadFrames(), Now + 300f, Failed));
+        StartCoroutine(Guard(WatchFlight(), Now + 300f, Failed));
         beachWatching = true;
         StartCoroutine(
             Guard(
@@ -1594,6 +1595,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator LoadingCheck()
     {
         loadWatching = false;
+        var flightFault = FlightFault(out var flightNote);
         var note =
             $"loading space shown {loadShownFrames} frames, game camera mask 0 in {loadCulledFrames}, "
             + $"not 0 in {loadOpenFrames}, screenshot {loadShot}; game's longest frame {loadGameLongest:0} ms, "
@@ -1601,7 +1603,9 @@ internal sealed partial class SelfTestRunner
                 FrameKeeper.Active
                     ? $"headset's longest gap {loadHeadsetLongest:0} ms"
                     : $"headset's frames not kept ({SystemInfo.graphicsDeviceType}, XR.KeepPicture {BootstrapFeature.KeepPicture.Value})"
-            );
+            )
+            + "; "
+            + flightNote;
         if (loadError != null)
             Fail($"watch {loadError}; {note}");
         else if (!loadSeen)
@@ -1616,6 +1620,8 @@ internal sealed partial class SelfTestRunner
             Fail("loading space never shown while loading");
         else if (loadCulledFrames == 0 && loadOpenFrames > 0)
             Fail("game camera kept its cullingMask: " + note);
+        else if (flightFault != null)
+            Fail($"{flightFault}; {note}");
         else
             stepNote = note;
         yield break;

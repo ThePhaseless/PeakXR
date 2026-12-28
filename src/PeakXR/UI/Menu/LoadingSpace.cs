@@ -257,6 +257,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         return minWidth == float.MaxValue ? (0, 0, 0f, 0f) : (below, behind, minWidth, minAlpha);
     }
 
+    /// <summary>Which part of its clip the flight screen plays and how far; None under any other look.</summary>
+    public FlightPart Flight(out float seconds)
+    {
+        seconds = 0f;
+        return look == LoadingLook.Plane ? planetarium.Clip(out seconds) : FlightPart.None;
+    }
+
     /// <summary>The leaving void is up (scene cut).</summary>
     internal bool Leaving => look == LoadingLook.Leaving && Shown;
 

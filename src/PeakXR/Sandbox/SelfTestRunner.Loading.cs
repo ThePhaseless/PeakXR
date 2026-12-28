@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Text;
 using Peak.Network;
 using PeakXR.Core;
+using PeakXR.Framework;
 using PeakXR.Render;
 using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
@@ -325,6 +326,108 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
+    /// <summary>Least the largest question mark may cover from the eye: the plane it stands for covers 9.8 degrees.
+    /// Left at the game's size it drew 2 degrees, cream on a cream cloud.</summary>
+    const float MinMarkDegrees = 4f;
+
+    /// <summary>A frame longer than this is a stall. The hitches of a load running in the background stay under it.</summary>
+    const float FlightStallMs = 250f;
+
+    bool flightSeen;
+    float flightLongestMs;
+    float flightLongestClip;
+    float flightFill;
+    float flightStallClip = -1f;
+    float flightStallMs;
+    float marksSeconds;
+    float marksDegrees;
+    float flightRoomSeconds = -1f;
+    int flightHolds;
+    bool flightHeldAfter;
+
+    /// <summary>The next load's flight as the player sees it, every frame until the room is gone, for vr.05: the
+    /// longest frame while the plane flies, how far it got, how long the question marks showed live (a frame held up
+    /// by a stall does not count) and how large, and how long the room outlasted the load.</summary>
+    IEnumerator WatchFlight()
+    {
+        float end = Now + 30f;
+        while (!LoadingScreenHandler.loading)
+        {
+            if (!loadWatching || Now > end)
+                yield break;
+            yield return null;
+        }
+        int holds = SceneHold.Count;
+        var space = FindAnyObjectByType<LoadingSpace>();
+        float over = -1f;
+        var part = FlightPart.None;
+        float clip = 0f;
+        // Not stopped with loadWatching: vr.05 waits for the room to go.
+        while (space != null && (LoadingScreenHandler.loading || space.Shown))
+        {
+            yield return null;
+            float ms = Time.unscaledDeltaTime * 1000f;
+            // The frame that just ended began where the clip stood before it.
+            if (part == FlightPart.In)
+            {
+                flightSeen = true;
+                if (clip is >= PlaneFrom and < PlaneTo && ms > flightLongestMs)
+                {
+                    flightLongestMs = ms;
+                    flightLongestClip = clip;
+                }
+                if (ms > flightStallMs)
+                {
+                    flightStallMs = ms;
+                    flightStallClip = clip;
+                }
+            }
+            part = space.Shown ? space.Flight(out clip) : FlightPart.None;
+            var sky = space.Planetarium;
+            if (part != FlightPart.None && sky.PlaneGraphic != null)
+            {
+                if (sky.PlaneGraphic.color.a >= 0.5f)
+                    flightFill = Mathf.Max(flightFill, sky.FillNow);
+                float degrees = sky.MarkDegrees(space.EyePoint);
+                if (degrees > 0f && FadeView.Alpha < 0.5f && ms <= FlightStallMs)
+                {
+                    marksDegrees = Mathf.Max(marksDegrees, degrees);
+                    if (degrees >= MinMarkDegrees)
+                        marksSeconds += ms / 1000f;
+                }
+            }
+            if (!LoadingScreenHandler.loading && over < 0f)
+            {
+                over = Now;
+                flightHeldAfter = SceneHold.Holding;
+            }
+        }
+        flightHolds = SceneHold.Count - holds;
+        if (over >= 0f)
+            flightRoomSeconds = Now - over;
+    }
+
+    // The plane's flight in the clip: from its pop-in to where it vanishes.
+    const float PlaneFrom = 1.4f;
+    const float PlaneTo = 4.8f;
+
+    /// <summary>What was wrong with the flight of the last real load, or null.</summary>
+    string FlightFault(out string note)
+    {
+        note = F(
+            $"flight: longest frame while the plane flew {flightLongestMs:0} ms at clip {flightLongestClip:0.00}, plane seen to {flightFill:0.00} of the route, longest frame of the clip {flightStallMs:0} ms at {flightStallClip:0.00}, scene held {flightHolds} time(s), question marks {marksSeconds:0.0} s live at {marksDegrees:0.0} deg, room gone {flightRoomSeconds:0.0} s after the load"
+        );
+        return !flightSeen ? "no flight screen seen"
+            : flightLongestMs > FlightStallMs ? "the plane stood still in its flight"
+            : flightFill < 0.7f ? "the plane was not seen to the end of its flight"
+            : marksDegrees < MinMarkDegrees ? "the question marks are too small"
+            : marksSeconds < 1f ? "the question marks showed for under 1 s"
+            : flightHeldAfter ? "a scene was still held after the load"
+            : flightRoomSeconds < 0f || flightRoomSeconds > FlightClip.RoomLimit + 0.7f
+                ? "the flight room outstayed its limit"
+            : null;
+    }
+
     IEnumerator LoadingKind(
         LoadingSpace space,
         LoadingScreenHandler handler,
@@ -552,9 +655,143 @@ internal sealed partial class SelfTestRunner
                     fails.Add(F($"{type}: plane faded to {fade:0.00}"));
                 if (game >= 0.5f && share < LoadingLooks.PlaneShare * 0.9f)
                     fails.Add(F($"{type}: plane {share:0.00} of the globe wide"));
+                if (at >= PlaneHoldShots[^1])
+                    JudgeMarks(space, plane.rectTransform, type, fails, line);
             }
         }
         notes.Add(line.ToString());
+    }
+
+    /// <summary>The question marks stand where the plane vanished: as readable as it, over it and so clear of the cloud
+    /// under them, and hardly to the side.</summary>
+    static void JudgeMarks(
+        LoadingSpace space,
+        RectTransform plane,
+        LoadingScreen.LoadingScreenType type,
+        List<string> fails,
+        StringBuilder line
+    )
+    {
+        var mark = space.Planetarium.QuestionMark;
+        if (mark == null)
+        {
+            fails.Add($"{type}: no question marks");
+            return;
+        }
+        float degrees = space.Planetarium.MarkDegrees(space.EyePoint);
+        var toMark =
+            Quaternion.Inverse(Quaternion.LookRotation(space.Ahead))
+            * (mark.position - space.EyePoint);
+        var toPlane =
+            Quaternion.Inverse(Quaternion.LookRotation(space.Ahead))
+            * (plane.position - space.EyePoint);
+        float over =
+            (Mathf.Atan2(toMark.y, toMark.z) - Mathf.Atan2(toPlane.y, toPlane.z)) * Mathf.Rad2Deg;
+        float aside =
+            (Mathf.Atan2(toMark.x, toMark.z) - Mathf.Atan2(toPlane.x, toPlane.z)) * Mathf.Rad2Deg;
+        line.Append(
+            F(
+                $", question mark {degrees:0.0} deg, {over:0.0} over the plane's place and {aside:0.0} aside"
+            )
+        );
+        if (degrees < MinMarkDegrees)
+            fails.Add(F($"{type}: question mark {degrees:0.0} deg"));
+        if (over < 0f || Mathf.Abs(aside) > 5f)
+            fails.Add(
+                F($"{type}: question mark {over:0.0} deg over the plane's place, {aside:0.0} aside")
+            );
+    }
+
+    /// <summary>
+    /// vr.05d: the flight screen after a load far shorter than its clip, opened as vr.05b does. Left alone, the room
+    /// stays until the clip has faded out, with the scout's input off. Killed by the game
+    /// (<c>LoadingScreenHandler.KillCurrentLoadingScreen</c>, LoadingScreenHandler.cs:46), or followed by another load,
+    /// it goes at once.
+    /// </summary>
+    IEnumerator FlightExitsCheck()
+    {
+        if (!Setting("UI.Loading", "LoadingSpace", true))
+        {
+            stepSkip = "UI.Loading.LoadingSpace is off";
+            yield break;
+        }
+        var space = FindAnyObjectByType<LoadingSpace>();
+        var handler = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
+        var c = Character.localCharacter;
+        if (space == null || handler == null || c == null)
+        {
+            Fail("no LoadingSpace, LoadingScreenHandler or local character");
+            yield break;
+        }
+        var canDoInput = GameMember.Method(typeof(Character), "CanDoInput", Type.EmptyTypes);
+        var fails = new List<string>();
+        var notes = new List<string>();
+
+        yield return ShortFlight(space, handler, "alone", fails);
+        float over = Now;
+        if (canDoInput.Invoke(c, null) is true)
+            fails.Add("alone: the scout takes input behind the room");
+        var part = FlightPart.None;
+        float clip = 0f;
+        while (space.Shown && Now - over < 10f)
+        {
+            part = space.Flight(out clip);
+            yield return null;
+        }
+        notes.Add(
+            F($"alone: room gone {Now - over:0.0} s after the load, clip {part} {clip:0.00}")
+        );
+        if (Now - over > FlightClip.RoomLimit + 0.7f)
+            fails.Add("alone: the room outstayed its limit");
+        if (part != FlightPart.Out || clip < FlightClip.OutBlack)
+            fails.Add("alone: the room went before the clip had faded out");
+
+        yield return ShortFlight(space, handler, "killed", fails);
+        LoadingScreenHandler.KillCurrentLoadingScreen();
+        over = Now;
+        yield return WaitFor(() => !space.Shown, 5f);
+        notes.Add(F($"killed: room gone in {Now - over:0.0} s"));
+        if (Now - over > 1.5f)
+            fails.Add("killed: the room stayed without its screen");
+
+        yield return ShortFlight(space, handler, "next load", fails);
+        handler.LoadWithoutDisablingQueue(LoadingScreen.LoadingScreenType.Basic, null, HoldFor(1f));
+        over = Now;
+        yield return WaitFor(() => space.Shown && space.Look == LoadingLook.Simple, 3f);
+        notes.Add(F($"next load: look {space.Look} after {Now - over:0.0} s"));
+        if (!space.Shown || space.Look != LoadingLook.Simple)
+            fails.Add("next load: its screen did not take over the room");
+        yield return WaitFor(() => !LoadingScreenHandler.loading && !space.Shown, 15f);
+        if (space.Shown)
+            fails.Add("next load: room still up 15 s later");
+        yield return WaitFor(() => FadeView.Alpha < 0.05f, 3f);
+        if (FadeView.Alpha >= 0.05f)
+            fails.Add(F($"view still faded {FadeView.Alpha:0.00}, held by {VRFade.Holder}"));
+        Conclude(fails, notes);
+    }
+
+    /// <summary>A flight screen whose load is over about 4 s into its clip; returns 0.5 s after that, with the room
+    /// up.</summary>
+    static IEnumerator ShortFlight(
+        LoadingSpace space,
+        LoadingScreenHandler handler,
+        string name,
+        List<string> fails
+    )
+    {
+        yield return WaitFor(
+            () => !LoadingScreenHandler.loading && FindAnyObjectByType<LoadingScreen>() == null,
+            8f
+        );
+        handler.LoadWithoutDisablingQueue(
+            LoadingScreen.LoadingScreenType.Plane,
+            null,
+            HoldFor(0.5f)
+        );
+        yield return WaitFor(() => !LoadingScreenHandler.loading, 10f);
+        yield return Wait(0.5f);
+        if (!space.Shown || space.Flight(out _) != FlightPart.In)
+            fails.Add($"{name}: the room did not stay for the flight");
     }
 
     /// <summary>Whether the white void can have motes: the sprite LoadingSpace takes from the plane prefab.</summary>

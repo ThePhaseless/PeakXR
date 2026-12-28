@@ -593,7 +593,7 @@ internal sealed partial class SelfTestRunner
     /// vr.561: what <see cref="WatchBeach"/> saw of the run-start wake-up (<c>Character.StartPassedOutOnTheBeach</c>,
     /// decomp Character.cs:2080, reported to <see cref="RunFlowRuntime.OnBeachWakeup"/>): every frame from the wake's
     /// start while the body lies on the sand is under the loading room or black, and the view opens within the beach
-    /// channel's 1.5 s fade-in plus 1 s of the end. No pixel proof: the room, not black, covers most of it.
+    /// channel's 1.5 s fade-in plus 1 s of the end, or of the flight clip's end when that comes later. No pixel proof: the room, not black, covers most of it.
     /// </summary>
     IEnumerator BeachWakeupCheck()
     {
@@ -644,7 +644,8 @@ internal sealed partial class SelfTestRunner
                 Expected = true,
                 CloseWithin = 60f,
                 MinHold = 0f,
-                OpenWithin = 2.5f,
+                // The room outlasts the load by the rest of the flight clip.
+                OpenWithin = 2.5f + FlightClip.RoomLimit,
                 CoverBusy = true,
             },
             out var judged

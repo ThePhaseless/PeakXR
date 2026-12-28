@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using PeakXR.Core;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.UI.ProceduralImage;
 
 namespace PeakXR.UI.Menu;
 
@@ -12,9 +13,11 @@ namespace PeakXR.UI.Menu;
 /// progress every Update (:50, between <c>planeRotationMinMax</c> 30 and -30, the top of the globe); only a tilt is
 /// added after it, top toward the viewer, so that arc flies in front of the globe. Anything on the far half fades, so
 /// it never shows through the globe. The plane grows to <see cref="LoadingLooks.PlaneShare"/> of the globe: drawn at
-/// its own size it is a speck once the screen is fitted. Nothing is renamed or reparented, since the Animator binds
-/// by path. Offsets are written once at adoption; the tilt, the fade and the plane's size every frame, because the
-/// game rewrites that rotation every frame and the Animator may write the scale.
+/// its own size it is a speck once the screen is fitted. The question marks that take its place, the route line and
+/// the route's end dots grow with it, so they keep the proportions of the flat screen, and the LOADING arc runs just
+/// over them. Nothing is renamed or reparented, since the Animator binds by path. Offsets are written once at adoption;
+/// the tilt, the fade and the plane's size every frame, because the game rewrites that rotation every frame and the
+/// Animator may write the scale.
 /// </summary>
 internal sealed class LoadingPlanetarium
 {
@@ -27,8 +30,10 @@ internal sealed class LoadingPlanetarium
     // Tilt of the orbit plane: its top comes toward the viewer.
     internal const float OrbitTilt = LoadingLooks.OrbitTilt;
 
-    // How far the question marks come toward the viewer, in metres.
-    private const float QuestionLift = 0.35f;
+    // The Animator's states (controller LoadingScreenPlane).
+    private static readonly int InState = Animator.StringToHash("LoadingScreenPlaneIn");
+    private static readonly int LoopState = Animator.StringToHash("LoadingScreenPlaneLoop");
+    private static readonly int OutState = Animator.StringToHash("LoadingScreenPlaneOut");
 
     private Transform grid;
     private Vector3 gridScale;
@@ -39,7 +44,11 @@ internal sealed class LoadingPlanetarium
     private readonly List<Transform> stars = new();
     private readonly List<float> starZ = new();
     private Transform questionMarks;
-    private Vector3 questionPosition;
+    private Animator animator;
+    private readonly List<Transform> routeParts = new();
+    private readonly List<ProceduralImage> routeLines = new();
+    private CircularTextMeshPro arc;
+    private float arcRadius;
     private readonly List<Graphic> orbiting = new();
     private readonly List<Vector3> orbitLocal = new();
     private readonly List<float> orbitAlpha = new();
@@ -119,6 +128,22 @@ internal sealed class LoadingPlanetarium
     /// <summary>The plane's graphic (self-test), null without one.</summary>
     internal Graphic PlaneGraphic { get; private set; }
 
+    /// <summary>The first question mark, the largest (self-test), null without one.</summary>
+    internal RectTransform QuestionMark { get; private set; }
+
+    /// <summary>The first question mark's width from <paramref name="eye"/> in degrees (self-test); 0 until the
+    /// Animator pops it in.</summary>
+    internal float MarkDegrees(Vector3 eye)
+    {
+        if (QuestionMark == null || !QuestionMark.gameObject.activeInHierarchy)
+            return 0f;
+        var half = QuestionMark.rect.width * 0.5f * Mathf.Abs(QuestionMark.lossyScale.x);
+        return 2f * Mathf.Atan(half / Vector3.Distance(eye, QuestionMark.position)) * Mathf.Rad2Deg;
+    }
+
+    /// <summary>How far along the route the game has the plane (self-test).</summary>
+    internal float FillNow => animation != null ? animation.fillAmount : 0f;
+
     /// <summary>The plane's width over the globe's (the orbit's diameter) as drawn now (self-test), 0 without one.</summary>
     internal float PlaneShareNow =>
         plane != null && orbitRadius > 1e-3f
@@ -137,6 +162,8 @@ internal sealed class LoadingPlanetarium
         animation = canvas.GetComponentInChildren<LoadingScreenAnimation>(true);
         Pivot = animation != null ? animation.planeRotation : null;
         questionMarks = Pivot != null ? Pivot.Find("QuestionMarks") : null;
+        QuestionMark = questionMarks != null ? questionMarks.Find("?1") as RectTransform : null;
+        animator = canvas.GetComponentInParent<Animator>(true);
         if (grid == null || Pivot == null || questionMarks == null)
             Plugin.Log.LogInfo(
                 $"[ui.menu] planetarium: grid {grid != null}, plane pivot {Pivot != null}, question marks "
@@ -144,6 +171,22 @@ internal sealed class LoadingPlanetarium
             );
         if (grid != null)
             kept.RemoveAll(g => g == null || g.transform.IsChildOf(grid));
+    }
+
+    /// <summary>Which part of its clip the flight screen plays and how many seconds into it: None without one, also
+    /// once the game has destroyed it. Allocation-free.</summary>
+    public FlightPart Clip(out float seconds)
+    {
+        seconds = 0f;
+        if (animator == null || !animator.isActiveAndEnabled)
+            return FlightPart.None;
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        seconds = state.normalizedTime * state.length;
+        var name = state.shortNameHash;
+        return name == InState ? FlightPart.In
+            : name == LoopState ? FlightPart.Loop
+            : name == OutState ? FlightPart.Out
+            : FlightPart.None;
     }
 
     /// <summary>How far <paramref name="g"/> still has to rise to its resting place, in its canvas root's units: the
@@ -169,11 +212,12 @@ internal sealed class LoadingPlanetarium
     /// Null without a pivot.</summary>
     public Vector2? GlobeCenter(Transform root) => Pivot != null ? PointIn(Pivot, root) : null;
 
-    /// <summary>Hangs the grid as the sky, domes its stars, lifts the question marks and caches the orbiting
-    /// graphics. Runs once, after the globe is fitted (<paramref name="layout"/>).</summary>
+    /// <summary>Hangs the grid as the sky, domes its stars, grows the plane and the route and caches the orbiting
+    /// graphics. Runs once, after the globe is fitted (<paramref name="layout"/>) and the text grown.</summary>
     public void Adopt(Transform root, LoadingLayout layout, float panelDistance, float eyeHeight)
     {
         AddExtraLand(root);
+        HugRoute(root);
         var mpu = layout.MetersPerUnit;
         if (mpu <= 0f)
             return;
@@ -230,14 +274,6 @@ internal sealed class LoadingPlanetarium
         }
         if (Pivot == null)
             return;
-        if (questionMarks != null)
-        {
-            questionPosition = questionMarks.localPosition;
-            var scale = ScaleIn(Pivot, root);
-            if (scale > 1e-6f)
-                questionMarks.localPosition =
-                    questionPosition - new Vector3(0f, 0f, QuestionLift / mpu / scale);
-        }
         plane = Pivot.Find("Plane") as RectTransform;
         orbitRadius = plane != null ? plane.localPosition.magnitude : 0f;
         if (plane != null)
@@ -248,6 +284,7 @@ internal sealed class LoadingPlanetarium
             planeK = LoadingLooks.PlaneScale(plane.rect.width, 2f * orbitRadius);
             planeScale = plane.localScale;
             plane.localScale = planeScaleSet = planeScale * planeK;
+            GrowRoute();
         }
         Pivot.GetComponentsInChildren(true, orbiting);
         foreach (var g in orbiting)
@@ -261,6 +298,36 @@ internal sealed class LoadingPlanetarium
             );
         else
             LogOrbit(plane.localPosition);
+    }
+
+    /// <summary>The LOADING text has grown about the globe's centre to be readable, which also threw its arc far over the
+    /// route: back to just over it, with the letters as large (<see cref="LoadingLooks.ArcRadius"/>).</summary>
+    private void HugRoute(Transform root)
+    {
+        arc = root.GetComponentInChildren<CircularTextMeshPro>(true);
+        if (arc == null)
+            return;
+        arcRadius = arc.Radius;
+        arc.Radius = LoadingLooks.ArcRadius(arcRadius, arc.transform.localScale.y);
+    }
+
+    /// <summary>The question marks, the route's two dots and its line (Bar and Bar Fill, rings of BorderWidth 7.2 on a
+    /// 2100-unit rect, a hair on the fitted globe) as much larger as the plane. The Animator writes the question marks'
+    /// position and each mark's own scale, not these.</summary>
+    private void GrowRoute()
+    {
+        routeParts.Add(questionMarks);
+        if (bar != null)
+        {
+            routeParts.Add(bar.Find("BarStart"));
+            routeParts.Add(bar.Find("BarEnd"));
+            bar.GetComponentsInChildren(true, routeLines);
+        }
+        routeParts.RemoveAll(t => t == null);
+        foreach (var part in routeParts)
+            part.localScale *= planeK;
+        foreach (var line in routeLines)
+            line.BorderWidth *= planeK;
     }
 
     /// <summary>The flat screen only ever shows the globe's top, so the game's land art (Earth/Water/Land, mirrored,
@@ -408,8 +475,14 @@ internal sealed class LoadingPlanetarium
                 var p = stars[i].localPosition;
                 stars[i].localPosition = new Vector3(p.x, p.y, starZ[i]);
             }
-        if (questionMarks != null && orbiting.Count > 0)
-            questionMarks.localPosition = questionPosition;
+        foreach (var part in routeParts)
+            if (part != null)
+                part.localScale /= planeK;
+        foreach (var line in routeLines)
+            if (line != null)
+                line.BorderWidth /= planeK;
+        if (arc != null)
+            arc.Radius = arcRadius;
         if (Pivot != null && orbiting.Count > 0)
             Pivot.localEulerAngles = new Vector3(0f, 0f, Pivot.localEulerAngles.z);
         for (int i = 0; i < orbiting.Count; i++)
@@ -439,6 +512,11 @@ internal sealed class LoadingPlanetarium
         Earth = null;
         bar = null;
         planeK = 1f;
+        routeParts.Clear();
+        routeLines.Clear();
+        arc = null;
+        animator = null;
+        QuestionMark = null;
         stars.Clear();
         starZ.Clear();
         orbiting.Clear();
