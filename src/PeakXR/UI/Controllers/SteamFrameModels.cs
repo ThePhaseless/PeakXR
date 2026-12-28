@@ -18,6 +18,11 @@ internal static class SteamFrameModels
     /// <summary>Left, right; null until read, and for good when that failed.</summary>
     private static volatile ControllerGhostModel[] models;
 
+    /// <summary>The read has ended: what <see cref="Get"/> gives from now on is final.</summary>
+    public static bool Done => done;
+
+    private static volatile bool done;
+
     /// <summary>What a hand that draws the model has loaded, as <see cref="ControllerProfile.Key"/>.</summary>
     public static string Key(bool left) => left ? "steam-frame/left" : "steam-frame/right";
 
@@ -71,6 +76,10 @@ internal static class SteamFrameModels
         {
             // The parsers' own reasons name no path; other errors might, so only their kind is logged.
             Warn(e is FormatException ? e.Message : e.GetType().Name);
+        }
+        finally
+        {
+            done = true;
         }
     }
 

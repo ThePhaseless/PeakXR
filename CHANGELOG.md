@@ -4,6 +4,10 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ## 0.6.0
 
+### New
+
+- At menus without your scout's hands (the title, a menu while spectating) your controllers now look like the real ones, with their own colours and letters, and the scene's light and shadows fall on them. The models come from your OpenXR runtime; SteamVR offers them. Where the runtime has none, you see a plain dark controller without letters, now lit by the scene too. A button you press still turns amber. `UI.ControllerModel` turns these off together with the see-through controller at button hints, which looks as before.
+
 ### Changed
 
 - PeakXR starts VR through OpenXR only; Valve's OpenVR plugin is gone. If OpenXR does not start on your PC, the game now plays flat where 0.5.0 tried OpenVR next.
