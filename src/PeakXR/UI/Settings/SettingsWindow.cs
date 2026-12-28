@@ -157,7 +157,7 @@ internal sealed class SettingsWindow : MonoBehaviour
     }
 
     /// <summary>The middle of a panel's right edge and the direction away from it there. For a row that is the window's
-    /// edge at the row's height: demos and samples stand beside the row they belong to.</summary>
+    /// edge at the row's height: samples stand beside the row they belong to.</summary>
     internal static void RowOuterEdge(
         RectTransform row,
         Vector3[] scratch,
@@ -292,7 +292,7 @@ internal sealed class SettingsWindow : MonoBehaviour
     private void Gather()
     {
         var place = VRTab.Place;
-        // Sent to a section, to the setup or to a practice: that ends the search.
+        // Sent to a section or to the setup: that ends the search.
         if (place.Target != null || (World && place.View != SettingsView.All))
             place.Search = "";
         found = null;
@@ -422,7 +422,7 @@ internal sealed class SettingsWindow : MonoBehaviour
         SettingsTABSButton tab = null;
         if (window.root != null && window.root.activeSelf)
         {
-            // Everything of ours, the setup and the practice included, is under the VR tab.
+            // Everything of ours, the setup included, is under the VR tab.
             tab =
                 window.lit >= 0 && window.lit < window.Sections.Count
                     ? window.Sections[window.lit].Tab

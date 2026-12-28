@@ -1218,7 +1218,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// ui.02b: the see-through model of the controller (ui.controllers). A held Lantern's hint shows none. With the trigger
-    /// hinted (<see cref="ControllerHints"/>, as the spectate arrows and the guide mark it) it stands on the hand, on the
+    /// hinted (<see cref="ControllerHints"/>, as the spectate arrows mark it) it stands on the hand, on the
     /// hand's layer, with the trigger lit where its own model has it, and it fades once the hint goes. Then both models play
     /// every shipped controller and mirror its input (<see cref="LiveModel"/>, #466).
     /// </summary>

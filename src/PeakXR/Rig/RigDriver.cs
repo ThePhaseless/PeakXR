@@ -1157,10 +1157,10 @@ internal sealed class RigDriver : MonoBehaviour
             return "not conscious";
         if (UI.Common.UsesRingView.MenuOpen)
             return "menu open";
-        // The practice teaches the triggers and gives its own instructions; it ends at the title, and the prompt
-        // comes at the next body.
-        if (UI.Guide.PracticeRun.Running)
-            return "practice running";
+        // The training island teaches the triggers and gives its own instructions; it ends at the title, and the
+        // prompt comes at the next body.
+        if (UI.Guide.TrainingRun.Running)
+            return "on the training island";
         // The wall fade is black for as long as the head stays in the rock.
         if (headBlocked || eyeGuard.Black)
             return "head in a wall";

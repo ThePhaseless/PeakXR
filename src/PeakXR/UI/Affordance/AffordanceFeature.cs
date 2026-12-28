@@ -48,7 +48,7 @@ public sealed class AffordanceFeature : Feature
             "UI",
             "ActionHintText",
             false,
-            "Show guide and practice captions and the invite kiosk note as text."
+            "Show the note at the invite kiosk as text."
         );
         // A refusal always says why now, so there is no first time to remember.
         ConfigMigration.Removed(Plugin.Settings, "UI", "FirstTimeRefusalLabels");

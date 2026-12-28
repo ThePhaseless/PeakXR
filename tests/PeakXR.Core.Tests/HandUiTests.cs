@@ -312,7 +312,7 @@ public class ButtonSpotTests
                 ControllerLabels.PrintedGlyph(VRControl.Trigger, left, device, usages)
             );
         }
-        // No usages yet (the controller asleep): the plain name, never null, so a guide caption built then does not
+        // No usages yet (the controller asleep): the plain name, never null, so a caption built then does not
         // read "the left pad" for a controller whose pad click is the menu.
         Assert.Equal(
             "B",

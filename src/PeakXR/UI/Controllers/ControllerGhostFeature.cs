@@ -5,8 +5,8 @@ using UnityEngine;
 namespace PeakXR.UI.Controllers;
 
 /// <summary>
-/// ui.controllers: a see-through model of the player's real controller in the hand while the spectate arrows or a VR
-/// Guide demo shows, with the button it means lit. A text saying "Trigger" still leaves a new player hunting for it; the
+/// ui.controllers: a see-through model of the player's real controller in the hand while the spectate arrows show,
+/// with the button they mean lit. A text saying "Trigger" still leaves a new player hunting for it; the
 /// lit button on their own controller's shape does not. In play the hints name the button on a plate at the target and no
 /// model shows. While it shows, the model mirrors the real controller: parts move and colour with their controls, and a dot marks each finger's touch (#466).
 /// A Steam Frame's model is read from the player's own SteamVR, with a shipped one standing in without it (#467).
@@ -31,7 +31,7 @@ public sealed class ControllerGhostFeature : Feature
             "UI",
             "ControllerModel",
             true,
-            "Shows your real controller at menus, and a see-through one in spectating and guide demos. Off hides both."
+            "Shows your real controller at menus, and a see-through one while spectating. Off hides both."
         );
         var go = new GameObject("PeakXR_ControllerGhosts");
         Object.DontDestroyOnLoad(go);

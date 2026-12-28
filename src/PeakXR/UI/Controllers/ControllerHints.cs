@@ -18,13 +18,6 @@ internal static class ControllerHints
     /// <summary>A hint means <paramref name="c"/> on this hand.</summary>
     public static void Mark(bool left, VRControl c) => Marks.Mark(left, c, Time.frameCount);
 
-    /// <summary>A VR Guide demo lights <paramref name="b"/> on this hand.</summary>
-    public static void Guide(bool left, GuideButton b)
-    {
-        if (ControllerGhostModel.ControlFor(b, out var c))
-            Mark(left, c);
-    }
-
     public static bool Shown(bool left) => Marks.Shown(left, Time.frameCount);
 
     public static bool Lit(bool left, VRControl c) => Marks.Lit(left, c, Time.frameCount);

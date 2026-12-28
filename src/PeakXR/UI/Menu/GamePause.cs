@@ -1,6 +1,6 @@
 namespace PeakXR.UI.Menu;
 
-/// <summary>Closes the offline pause menu the way the game does, for the item room, the practice run and the
+/// <summary>Closes the offline pause menu the way the game does, for the item room, the training island and the
 /// self-test, which each open it and must leave it shut.</summary>
 internal static class GamePause
 {

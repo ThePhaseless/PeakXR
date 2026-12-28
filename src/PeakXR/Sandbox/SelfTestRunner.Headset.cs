@@ -948,7 +948,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.490 (#209): null when the Controls page shows the VR note under its Back button, active, saying
-    /// what its bindings are for and where the controller layout is, inside the page's visible rect, its text fitting,
+    /// what its bindings are for and where the VR controls are taught, inside the page's visible rect, its text fitting,
     /// and clear of every other shown graphic (a backdrop under the whole note drawn before it); else what is
     /// wrong.</summary>
     static string ControlsNoteProblem(PauseMenuControlsPage page)
@@ -960,7 +960,7 @@ internal sealed partial class SelfTestRunner
         if (
             text == null
             || !text.text.Contains("keyboard and gamepad")
-            || !text.text.Contains("VR Guide")
+            || !text.text.Contains("training island")
         )
             return $"the Controls page note does not say what it should: '{(text != null ? text.text : null)}'";
         var space = page.transform;

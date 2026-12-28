@@ -17,7 +17,7 @@ namespace PeakXR.UI.Settings;
 /// The mod's part of the settings, generated from <see cref="Plugin.Settings"/> on every fill, so a feature only binds
 /// config entries and never touches UI code. Sections and pages come from <see cref="SettingCatalog"/>; a page's Advanced
 /// rows show only while the button on its heading is on. An entry the catalog does not list still shows, under Advanced
-/// of a page picked by its section. Help holds the practice, the VR setup (opened once by ui.guide on the first VR
+/// of a page picked by its section. Help holds the training island, the VR setup (opened once by ui.guide on the first VR
 /// launch) and a read-only compatibility report. In a headset <see cref="SettingsWindow"/> lists it all beside the
 /// game's own settings; on the monitor the game's strip gets a "VR" tab with only these.
 /// </summary>
@@ -71,10 +71,6 @@ internal static class VRTab
     /// title's main page.</summary>
     internal static bool SetupFirstRun;
 
-    /// <summary>The setup was shown and closed in this launch: the practice need not ask the comfort choices
-    /// again.</summary>
-    internal static bool SetupSeenThisLaunch { get; private set; }
-
     /// <summary>Where the player is in the settings, in either form of the window; kept for the session, so the menu
     /// reopens where you left it.</summary>
     public static readonly SettingsPlace Place = new();
@@ -107,12 +103,7 @@ internal static class VRTab
         if (!buttons.TryGetValue(entry, out var b))
             return;
         // Built on first show: the localisation table is only ready once the game runs.
-        b.Row ??= new Guide.GuideRow(
-            Guide.GuideAction.Run,
-            GuideTopic.Count,
-            Loc.Set(b.Key, b.Title),
-            b.Text
-        )
+        b.Row ??= new Guide.GuideRow(Guide.GuideAction.Run, Loc.Set(b.Key, b.Title), b.Text)
         {
             Run = b.Run,
         };
@@ -236,7 +227,6 @@ internal static class VRTab
             done.Value = true;
         Place.EndSetup(SetupFirstRun);
         SetupFirstRun = false;
-        SetupSeenThisLaunch = true;
     }
 
     /// <summary>The Done button: marks the setup done, then leaves it. After the first run the title's settings page
@@ -258,8 +248,6 @@ internal static class VRTab
     /// <summary>Heading, hint and rows of a view other than the whole list.</summary>
     internal static (string Title, string Hint, List<Setting> Rows) ViewRows(SettingsView view)
     {
-        if (view == SettingsView.Practice)
-            return ("VR practice", null, Guide.GuideRows.Comfort(RowFor));
         bool belt = view == SettingsView.SetupBelt;
         return belt
             ? (
@@ -274,23 +262,15 @@ internal static class VRTab
             );
     }
 
-    /// <summary>The one action of the view on show, beside Back: Start before a practice, Next and Done in the setup;
+    /// <summary>The one action of the view on show, beside Back: Next and Done in the setup;
     /// null for the whole list. Built anew on each call.</summary>
     internal static Guide.GuideRow HeadAction()
     {
-        if (Place.Practising)
-            return new Guide.GuideRow(
-                Guide.GuideAction.Begin,
-                GuideTopic.Count,
-                Loc.Set("PEAKXR_NAV_PRACTICE", "VR practice"),
-                "Start"
-            );
         if (!Place.IsSetup)
             return null;
         bool next = Place.View == SettingsView.Setup && HasBeltStep();
         return new Guide.GuideRow(
             Guide.GuideAction.Run,
-            GuideTopic.Count,
             Loc.Set("PEAKXR_NAV_SETUP", "VR setup"),
             next ? "Next" : "Done"
         )
@@ -365,13 +345,7 @@ internal static class VRTab
             if (page.Id == SettingCatalog.GuidePage)
             {
                 if (Guide.GuideRows.Shown)
-                {
                     Guide.GuideRows.AppendAll(group.Rows);
-                    group.Split(
-                        "Demos",
-                        row => row is Guide.GuideRow { Action: Guide.GuideAction.Demo }
-                    );
-                }
             }
             else if (page.Id == SettingCatalog.SetupPage)
             {
@@ -424,12 +398,7 @@ internal static class VRTab
 
     /// <summary>The row in Help that opens the setup again.</summary>
     private static Guide.GuideRow SetupRow() =>
-        new(
-            Guide.GuideAction.Run,
-            GuideTopic.Count,
-            Loc.Set("PEAKXR_NAV_SETUP", "VR setup"),
-            "Open"
-        )
+        new(Guide.GuideAction.Run, Loc.Set("PEAKXR_NAV_SETUP", "VR setup"), "Open")
         {
             Run = (_, _) =>
             {
@@ -725,6 +694,9 @@ internal static class Loc
         Inject(id, text);
         return id;
     }
+
+    /// <summary>The same for a text the mod draws itself, in the language the game has now.</summary>
+    public static string Text(string id, string text) => LocalizedText.GetText(Set(id, text));
 
     public static void Reinject()
     {

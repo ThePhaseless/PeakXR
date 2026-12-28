@@ -107,6 +107,15 @@ internal static class RoomProps
         return renderer;
     }
 
+    /// <summary>The fire that <paramref name="item"/> builds: a constructable whose built prefab is a
+    /// <see cref="Campfire"/> (the portable stove). Null for every other item.</summary>
+    public static GameObject FireOf(Item item) =>
+        item.TryGetComponent<Constructable>(out var build)
+        && build.constructedPrefab != null
+        && build.constructedPrefab.GetComponentInChildren<Campfire>(true) != null
+            ? build.constructedPrefab
+            : null;
+
     /// <summary>The first mesh under <paramref name="root"/> not drawn with a supported lit URP or game (<c>W/</c>)
     /// shader, as "object (material, shader)", or null when every one is.</summary>
     public static string Unlit(Transform root)

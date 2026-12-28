@@ -31,7 +31,6 @@ internal sealed class SettingRow : MonoBehaviour
 
     private GameObject divider;
     private RowControl control;
-    private GuideRowHover hover;
 
     /// <summary>Heights of a row's parts; <see cref="Text"/> is an info row's, beside its label.</summary>
     private readonly record struct Sizes(
@@ -105,7 +104,7 @@ internal sealed class SettingRow : MonoBehaviour
             item.Kind == ItemKind.Setting
             && item.Failure == null
             && !ReferenceEquals(now, item.Setting);
-        // Practice gets a new object on every fill, also on the one that its own click asked for.
+        // The island's row gets a new object on every fill, also on the one that its own click asked for.
         if (now is GuideRow action && item.Setting is GuideRow last && action != last)
             action.ClickFrame = last.ClickFrame;
         item.Setting = now;
@@ -132,7 +131,7 @@ internal sealed class SettingRow : MonoBehaviour
         return true;
     }
 
-    /// <summary>Tells the previews and the guide where the row stands, and them when the laser rests on it. Again for the
+    /// <summary>Tells the previews and the guide where the row stands. Again for the
     /// object of a new fill.</summary>
     private void Connect(SettingItem item)
     {
@@ -144,9 +143,6 @@ internal sealed class SettingRow : MonoBehaviour
                 break;
             case GuideRow action:
                 action.Cell = rect;
-                if (hover == null)
-                    hover = gameObject.AddComponent<GuideRowHover>();
-                hover.Follow(action);
                 break;
         }
     }

@@ -395,7 +395,8 @@ internal static class PhysicalInteraction
 
     internal static Vector3 LastThrowBody { get; private set; }
 
-    /// <summary>Hand throws since start; the VR practice counts its throw station with it.</summary>
+    /// <summary>Hand throws since start. The training island's Hands lesson tells its throw step and its set-down
+    /// step by it.</summary>
     public static int ThrowCount { get; private set; }
 
     public static void ConsumeThrow() => throwFrame = -10;

@@ -3,14 +3,12 @@ using System.Collections.Generic;
 
 namespace PeakXR.Core;
 
-/// <summary>What the settings window shows: the whole list, one of the setup's two steps, or the comfort choices before
-/// a practice.</summary>
+/// <summary>What the settings window shows: the whole list or one of the setup's two steps.</summary>
 public enum SettingsView
 {
     All,
     Setup,
     SetupBelt,
-    Practice,
 }
 
 /// <summary>
@@ -40,19 +38,6 @@ public sealed class SettingsPlace
     public string Row { get; private set; }
 
     public bool IsSetup => View is SettingsView.Setup or SettingsView.SetupBelt;
-
-    /// <summary>Whether the comfort choices before a practice are shown. Off ends only that view.</summary>
-    public bool Practising
-    {
-        get => View == SettingsView.Practice;
-        set
-        {
-            if (value)
-                View = SettingsView.Practice;
-            else if (Practising)
-                View = SettingsView.All;
-        }
-    }
 
     /// <summary>Whether the page's Advanced rows are shown.</summary>
     public bool MoreOpen(string page) => more.Contains(page);

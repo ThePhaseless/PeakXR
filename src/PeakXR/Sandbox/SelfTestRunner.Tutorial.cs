@@ -1,21 +1,15 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using BepInEx.Configuration;
-using HarmonyLib;
 using PeakXR.Core;
-using PeakXR.Framework;
 using PeakXR.Interact.Physical;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
-using PeakXR.UI.Common;
-using PeakXR.UI.Controllers;
 using PeakXR.UI.Guide;
 using PeakXR.UI.HandWidgets;
 using PeakXR.UI.Settings;
 using PeakXR.UI.Spatial;
 using PeakXR.VR;
-using PeakXR.XRInput;
 using UnityEngine;
 using Zorro.Settings;
 using Zorro.UI;
@@ -23,9 +17,8 @@ using Zorro.UI;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// ui.guide steps, on the title before Play Solo: the VR Guide plays two demos beside the settings panel, then the
-/// practice starts from the comfort-first view, scripted hands pass its first station (turning) and touch the exit
-/// orb, and the run ends back on the title.
+/// ui.guide steps, on the title before Play Solo: the settings window as the title has it, the training island's offer
+/// and the first-run setup, then the island (<see cref="TrainingSteps"/>). Also the prompt steps.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -37,9 +30,16 @@ internal sealed partial class SelfTestRunner
             if (VRRun)
             {
                 Skip("vr.30-guide", "ui.guide not active");
-                Skip("vr.30b-practice-offer", "ui.guide not active");
+                Skip("vr.30b-island-offer", "ui.guide not active");
                 Skip("vr.665-belt-setup-title", "ui.guide not active");
-                Skip("vr.31-practice", "ui.guide not active");
+                Skip("vr.700-training-island", "ui.guide not active");
+                Skip("vr.701-training-first-steps", "ui.guide not active");
+                Skip("vr.702-training-hands", "ui.guide not active");
+                Skip("vr.703-training-climbing", "ui.guide not active");
+                Skip("vr.704-training-camp", "ui.guide not active");
+                Skip("vr.705-training-team", "ui.guide not active");
+                Skip("vr.706-training-tools", "ui.guide not active");
+                Skip("vr.707-training-leave", "ui.guide not active");
             }
             yield break;
         }
@@ -48,7 +48,7 @@ internal sealed partial class SelfTestRunner
         // Both do nothing after a step that ended by itself.
         MsaaLockRestore();
         SetupRestore();
-        yield return VRStep("vr.30b-practice-offer", 20f, PracticeOfferStep());
+        yield return VRStep("vr.30b-island-offer", 20f, IslandOfferStep());
         // A timed-out step skips its finally: the offer's modal must not block the steps after it.
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
@@ -56,8 +56,7 @@ internal sealed partial class SelfTestRunner
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
         // Last: leaving a setup page a failed step left open marks the setup done.
         SetupRestore();
-        yield return VRStep("vr.31-practice", 330f, PracticeStep());
-        yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
+        yield return TrainingSteps();
     }
 
     static void TutorialCleanupFailed(System.Exception e) =>
@@ -66,26 +65,26 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary>
-    /// After each step, passed or not: the scripted hands let go, the comfort-first view is off, a practice still
-    /// running is stopped (it leaves to the title), the game's language is the player's and the title is back on its main
-    /// page, so 01-airport starts clean.
+    /// After each step, passed or not: the scripted hands let go, a visit to the training island still running is stopped (it
+    /// leaves to the title), the game's language is the player's and the title is back on its main page, so 01-airport
+    /// starts clean.
     /// </summary>
     IEnumerator TutorialCleanup()
     {
         RestoreLanguage();
         yield return HandsRelease();
         EndHands();
-        GuideRows.ComfortFirst = false;
         TestTabRestore();
         GamepadSchemeRestore();
-        if (PracticeRun.Current != null)
+        if (TrainingRun.Current != null)
         {
-            PracticeRun.Current.Stop();
-            yield return WaitFor(() => !PracticeRun.Running, 60f);
-            if (PracticeRun.Current != null)
+            ClosePause();
+            TrainingRun.Current.Leave();
+            yield return WaitFor(() => !TrainingRun.Running, 65f);
+            if (TrainingRun.Current != null)
             {
-                Plugin.Log.LogWarning("[selftest] practice did not end; destroying it");
-                Destroy(PracticeRun.Current.gameObject);
+                Plugin.Log.LogWarning("[selftest] the training island did not end; destroying it");
+                Destroy(TrainingRun.Current.gameObject);
             }
         }
         yield return WaitFor(
@@ -102,75 +101,29 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
     }
 
-    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218) at Practice, its demos opened by their button, and
-    /// the Grab and Climb demos each played for a loop beside their row with their cue sounds. Each row is scrolled to
-    /// the top of the view first, as a player must before pointing at it: Climb sits under the fold at the title. While
-    /// the Grab demo closes its grip, the grip on the player's own controller model lights (#466). Then the settings
-    /// window itself, which is narrower here than in the pause menu (<see cref="TitleSettings"/>).</summary>
+    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218) at Training, which lists the island and its six
+    /// lessons. Then the settings window itself, which is narrower here than in the pause menu (<see cref="TitleSettings"/>).</summary>
     IEnumerator GuideStep()
     {
         // An offline rig's "Failed to connect" modal would cover the shots (vr.30b closes it the same way).
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
-        // A laser resting on another row would play that row's demo.
-        yield return HandsAside();
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
-        if (GuideRowOf(GuideAction.Practice, GuideTopic.Count) == null)
-        {
-            Fail("no Practice row in the settings");
-            yield break;
-        }
-
         var fails = new List<string>();
         var notes = new List<string>();
-        if (GuideRowOf(GuideAction.Demo, GuideTopic.Grab) != null)
-            fails.Add("the demos are listed before their button is clicked");
-        ClickHeading(GuideRows.Menu, SettingCatalog.GuidePage, fails);
-        yield return Wait(FillSeconds);
         yield return AllBuilt(GuideRows.Menu);
-        foreach (var topic in new[] { GuideTopic.Grab, GuideTopic.Climb })
-        {
-            var row = GuideRowOf(GuideAction.Demo, topic);
-            if (row == null || row.Cell == null)
-            {
-                fails.Add($"no {topic} row");
-                continue;
-            }
-            var list = SettingsWindow.On(GuideRows.Menu).List;
-            list.ScrollTo(list.ItemOf(row.Cell.gameObject));
-            yield return Frames(2);
-            // From the button itself, as a click does.
-            row.Cell.GetComponentInChildren<UnityEngine.UI.Button>().onClick.Invoke();
-            yield return Wait(GuideTable.Get(topic).Loop + 0.3f);
-            var stage = GuideStage.Instance;
-            var demo = stage != null ? stage.Demo : null;
-            if (demo == null || !demo.Alive || demo.Topic != topic)
-            {
-                fails.Add(
-                    $"{topic} demo not showing (showing {(demo != null ? demo.Topic.ToString() : "none")}, last stop: {(stage != null ? stage.LastStop : "no stage") ?? "none"})"
-                );
-                continue;
-            }
-            // The ghost stands 0.3 m past the window's edge at the row, 0.15 m up and 0.08 m toward you (GuideStage.Place).
-            SettingsWindow.RowOuterEdge(row.Cell, edgeCorners, out var edge, out _);
-            float d = Vector3.Distance(demo.Root.position, edge);
-            notes.Add(
-                $"{topic}: {demo.SoundsPlayed} cue sounds, {d:0.00} m past its row's edge, {DemoInView(demo, topic, fails)}"
-            );
-            if (demo.SoundsPlayed < 1)
-                fails.Add($"{topic} played no cue sound in a loop");
-            if (d > 0.6f)
-                fails.Add($"{topic} demo {d:0.00} m from its row's outer edge");
-            // Row and demo together: the ghost stands past the panel's edge on the row's free side.
-            yield return ShotAt(
-                "vr-30-guide-" + topic,
-                0.5f * (CentreOf(row.Cell.transform) + demo.Root.position)
-            );
-            if (topic == GuideTopic.Grab)
-                yield return GuideLightsController(fails, notes);
-        }
+        var rows = SettingsWindow
+            .On(GuideRows.Menu)
+            .List.Items.Select(i => i.Setting)
+            .OfType<GuideRow>()
+            .Where(row => row.Action == GuideAction.Island)
+            .Select(row => row.Lesson?.ToString() ?? "island")
+            .ToList();
+        var want = System.Enum.GetNames(typeof(LessonId)).Prepend("island");
+        if (!rows.SequenceEqual(want, System.StringComparer.Ordinal))
+            fails.Add($"Training lists {string.Join(", ", rows)}, want {string.Join(", ", want)}");
         yield return TitleSettings(GuideRows.Menu, fails, notes);
         Conclude(fails, notes);
     }
@@ -189,14 +142,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.30: the title's settings window, which is as wide as the title's canvas and lower than the pause menu's. Every
     /// section meets the text floor with nothing cut. Then the languages (<see cref="TitleLanguages"/>) and a section list
-    /// with one tab more than the game has (<see cref="LongSections"/>). Ends in the old language with the demos closed.
+    /// with one tab more than the game has (<see cref="LongSections"/>). Ends in the old language.
     /// </summary>
     IEnumerator TitleSettings(SharedSettingsMenu menu, List<string> fails, List<string> notes)
     {
         // The idle hands point ahead: a laser on a control would hold the window's layout.
         yield return HandsAside();
-        ClickHeading(menu, SettingCatalog.GuidePage, fails);
-        yield return Wait(FillSeconds);
         var check = new WindowCheck { Menu = menu };
         var window = SettingsWindow.On(menu);
         int sprites = 0,
@@ -466,45 +417,14 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>The Grab demo playing now marks the grip on the player's own controller model once a loop
-    /// (<c>GhostDemo.PosePad</c>); the practice stations draw the same demo.</summary>
-    IEnumerator GuideLightsController(List<string> fails, List<string> notes)
-    {
-        if (
-            XRInputSampler.ControllerName(true) == null
-            && XRInputSampler.ControllerName(false) == null
-        )
-        {
-            notes.Add("no controller device on either hand to show a model of");
-            yield break;
-        }
-        if (ControllerGhosts.Instance == null || !ControllerGhostFeature.Enabled.Value)
-        {
-            notes.Add("ui.controllers off: no controller model to light");
-            yield break;
-        }
-        bool left = false;
-        bool Lit() =>
-            ControllerGhosts.Lit(left = true, VRControl.Grip)
-            || ControllerGhosts.Lit(left = false, VRControl.Grip);
-        yield return WaitFor(Lit, GuideTable.Get(GuideTopic.Grab).Loop + 0.5f);
-        if (!Lit())
-        {
-            fails.Add("the Grab demo never lit the grip on the player's controller model");
-            yield break;
-        }
-        notes.Add($"the {Side(left)} controller model's grip lit");
-        yield return ShotAt("vr-30-guide-controller", VRRig.Instance.Hand(left).position, 0.35f);
-    }
-
     /// <summary>
-    /// vr.30b: the practice offer opens in the game's yes/no modal (<see cref="GuideStage.OpenOffer"/>); its Practise
+    /// vr.30b: the island's offer opens in the game's yes/no modal (<see cref="GuideStage.OpenOffer"/>); its "Try it"
     /// button answers yes and closes it (ModalButtonsField.cs:22-29). A second modal replacing the offer destroys its
     /// header (Modal.cs:71), so <see cref="GuideStage.OfferOpen"/> turns false, and no offer opens over it. The test's
-    /// own answers stand in for the real ones, so no practice starts. The first-run order (<see cref="FirstRun.Next"/>)
+    /// own answers stand in for the real ones, so no island starts. The first-run order (<see cref="FirstRun.Next"/>)
     /// puts the setup page before the offer.
     /// </summary>
-    IEnumerator PracticeOfferStep()
+    IEnumerator IslandOfferStep()
     {
         var fails = new List<string>();
         var notes = new List<string>();
@@ -530,7 +450,7 @@ internal sealed partial class SelfTestRunner
             else
                 fails.Add("no modal canvas for the shot");
 
-            UnityEngine.UI.Button practise = null;
+            UnityEngine.UI.Button tryIt = null;
             foreach (
                 var b in Zorro.UI.Modal.Modal.Instance.bodyParent.GetComponentsInChildren<UnityEngine.UI.Button>(
                     false
@@ -538,24 +458,24 @@ internal sealed partial class SelfTestRunner
             )
             {
                 var label = b.GetComponentInChildren<TMPro.TMP_Text>(false);
-                if (label != null && label.text == "Practise")
+                if (label != null && label.text == LessonTable.OfferYes)
                 {
-                    practise = b;
+                    tryIt = b;
                     break;
                 }
             }
-            if (practise == null)
+            if (tryIt == null)
             {
-                Fail("no Practise button in the modal");
+                Fail("no Try it button in the modal");
                 yield break;
             }
-            practise.onClick.Invoke();
+            tryIt.onClick.Invoke();
             yield return null;
             if (!yes || no)
-                fails.Add($"Practise answered yes {yes}, no {no}");
+                fails.Add($"Try it answered yes {yes}, no {no}");
             if (Zorro.UI.Modal.Modal.IsOpen || GuideStage.OfferOpen)
                 fails.Add(
-                    $"modal still open after Practise (open {Zorro.UI.Modal.Modal.IsOpen}, OfferOpen {GuideStage.OfferOpen})"
+                    $"modal still open after Try it (open {Zorro.UI.Modal.Modal.IsOpen}, OfferOpen {GuideStage.OfferOpen})"
                 );
 
             if (!GuideStage.OpenOffer(() => yes = true, () => no = true))
@@ -573,12 +493,12 @@ internal sealed partial class SelfTestRunner
                 fails.Add("OfferOpen still true after another modal replaced the offer");
             if (GuideStage.OpenOffer(() => yes = true, () => no = true))
                 fails.Add("OpenOffer opened over another modal");
-            notes.Add($"Practise answered yes {yes}; offer ownership ends when replaced");
+            notes.Add($"Try it answered yes {yes}; offer ownership ends when replaced");
             // The first VR launch runs the setup page before the offer, and the offer once the setup is done.
             if (FirstRun.Next(true, false, true, false, false) != FirstRunStep.Setup)
                 fails.Add("a fresh config does not start with the setup page");
-            if (FirstRun.Next(true, false, true, true, false) != FirstRunStep.PracticeOffer)
-                fails.Add("a config with the setup done is not offered the practice");
+            if (FirstRun.Next(true, false, true, true, false) != FirstRunStep.IslandOffer)
+                fails.Add("a config with the setup done is not offered the island");
             Conclude(fails, notes);
         }
         finally
@@ -588,340 +508,9 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.31: the comfort-first view from another page (<see cref="ComfortFromMain"/>); then Practice, the
-    /// comfort-first view (Start beside Back, turn mode, vignette strength, seated, "Not now" last), still on show 60 frames
-    /// later; Start; Play Solo loads the airport; the right stick flicks until the turn station passes; a hand rests in the exit
-    /// orb; the title returns.</summary>
-    IEnumerator PracticeStep()
-    {
-        // vr.30's cleanup put the title back on its main page: open the VR tab again (OpenTitleGuide: the guide page).
-        yield return OpenTitleGuide();
-        if (!stepOk)
-            yield break;
-        // A red here goes into the step's verdict at its end; the practice still runs.
-        var early = new List<string>();
-        yield return ComfortFromMain(early);
-        if (!stepOk)
-            yield break;
-        var practice = GuideRowOf(GuideAction.Practice, GuideTopic.Count);
-        if (practice == null)
-        {
-            Fail("no Practice row");
-            yield break;
-        }
-        GuideRows.Click(practice);
-        yield return Frames(60);
-        var turnMode = new ConfigDefinition("Comfort", "TurnMode");
-        bool comfortRow =
-            Plugin.Settings.ContainsKey(turnMode)
-            && SettingPreviews.CellOf(Plugin.Settings[turnMode]) != null;
-        var window = SettingsWindow.On(GuideRows.Menu);
-        var begin = window != null ? window.Action : null;
-        if (!GuideRows.ComfortFirst || begin == null || !comfortRow)
-        {
-            Fail(
-                $"comfort-first view missing (view {GuideRows.ComfortFirst}, turn row {comfortRow}, start row {begin != null})"
-            );
-            yield break;
-        }
-        if (
-            window.List.Items[window.List.Items.Count - 1].Setting
-            is not GuideRow { Action: GuideAction.Back }
-        )
-        {
-            Fail("the comfort-first view does not end in its Not now row");
-            yield break;
-        }
-        yield return ShotAt("vr-31-comfort-first", CentreOf(window.Plate.transform));
-        window.ActionButton.onClick.Invoke();
-        yield return Until(() => PracticeRun.Running, 2f, "practice did not start");
-        if (!stepOk)
-            yield break;
-        yield return Until(
-            () =>
-                PracticeRun.Current == null
-                || PracticeRun.Current.Flow.Phase == PracticePhase.Station,
-            170f,
-            "practice never reached its first station"
-        );
-        if (!stepOk || PracticeRun.Current == null)
-        {
-            if (stepOk)
-                Fail("practice ended before its first station");
-            yield break;
-        }
-        var run = PracticeRun.Current;
-        yield return Wait(0.5f);
-        var stationAt = PracticeStation(run);
-        yield return ShotAt(
-            "vr-31-station",
-            stationAt != null ? stationAt.position : run.ExitOrbPosition
-        );
-
-        var fails = early;
-        var zoneNote = PracticeZoneCheck(run, stationAt, fails);
-
-        BeginHands();
-        bool turnHand = VRInput.LeftHanded;
-        for (int i = 0; i < 3 && run != null && run.Flow.Completed == 0; i++)
-        {
-            Script(turnHand).Stick = new Vector2(1f, 0f);
-            yield return Wait(0.3f);
-            Script(turnHand).Stick = Vector2.zero;
-            yield return Wait(0.5f);
-        }
-        int completed = run != null ? run.Flow.Completed : 0;
-        if (completed < 1)
-            fails.Add("the turn station did not pass after three stick flicks");
-        yield return WaitFor(() => run == null || run.Flow.Phase == PracticePhase.Station, 3f);
-        var nextStation = run != null ? run.Flow.Current.ToString() : "none";
-        string holsterNote = "not reached";
-        if (run != null && completed >= 1)
-            yield return PracticeHolster(run, fails, note => holsterNote = note);
-        if (!stepOk)
-            yield break;
-
-        // Off hand into the exit orb and held there until the dwell fires.
-        bool offHand = !VRInput.LeftHanded;
-        if (run != null)
-        {
-            yield return MoveTo(
-                offHand,
-                () => run != null ? run.ExitOrbPosition : Vector3.zero,
-                0.6f
-            );
-            yield return WaitFor(() => run == null || run.Flow.Phase == PracticePhase.Exiting, 3f);
-        }
-        bool exiting = run == null || run.Flow.Phase == PracticePhase.Exiting;
-        yield return HandsRelease();
-        EndHands();
-        if (!exiting)
-            fails.Add("touching the exit orb did not end the practice");
-        yield return WaitFor(
-            () =>
-                !PracticeRun.Running
-                && InScene(MainMenu.SceneName)
-                && !LoadingScreenHandler.loading
-                && FindAnyObjectByType<MainMenu>() != null,
-            60f
-        );
-        if (PracticeRun.Running || !InScene(MainMenu.SceneName))
-            fails.Add("did not return to the title within 60 s");
-        if (GuideRows.ComfortFirst)
-            fails.Add("comfort-first view left on");
-        yield return Wait(2f);
-        Conclude(
-            fails,
-            new List<string>
-            {
-                $"{completed} station passed, next was {nextStation}, back on the title",
-                zoneNote,
-                holsterNote,
-            }
-        );
-    }
-
-    /// <summary>
-    /// vr.31's layout check at the first station: the basics zone is where the player stands, its demo within 2 m and
-    /// not inside scenery, the climb zone is tied to the airport's climbing wall (RopeAnchorWithRope), and every zone
-    /// has room for a body. The note lists each zone's anchor and distance from the start.
-    /// </summary>
-    static string PracticeZoneCheck(PracticeRun run, Transform stationAt, List<string> fails)
-    {
-        var head = VRRig.Instance.Head.position;
-        if (!run.TryZone(PracticeZone.Basics, out var start))
-        {
-            fails.Add("practice zones not laid out at the first station");
-            return "no zones";
-        }
-        if (PracticeLayout.Flat(start.Feet - head).magnitude > 0.6f)
-            fails.Add("basics zone is not where the player stands");
-        if (stationAt != null)
-        {
-            if ((stationAt.position - head).magnitude > 2f)
-                fails.Add(F($"first demo {(stationAt.position - head).magnitude:0.0} m away"));
-            if (PracticeLayout.InScenery(stationAt.position, 0.1f))
-                fails.Add("first demo inside scenery");
-        }
-        var note = new System.Text.StringBuilder("zones:");
-        for (var z = PracticeZone.Basics; z <= PracticeZone.Social; z++)
-        {
-            run.TryZone(z, out var spot);
-            // Only spots the layout chose: the start (and a zone that fell back onto it) is where the body already
-            // stands, and a sphere there touches the walls of a cramped spawn or the held item, not a bad spot.
-            if (
-                spot.Feet != start.Feet
-                && PracticeLayout.InScenery(spot.Feet + Vector3.up * 1.3f, 0.25f)
-            )
-                fails.Add($"{z} zone spot inside scenery");
-            note.Append(
-                F(
-                    $" {z} {PracticeLayout.Flat(spot.Feet - start.Feet).magnitude:0.0} m ({spot.Anchor});"
-                )
-            );
-        }
-        run.TryZone(PracticeZone.Climb, out var climb);
-        if (!climb.Fixed && FindAnyObjectByType<RopeAnchorWithRope>() != null)
-            fails.Add("climb zone not at the airport's climbing wall");
-        return note.ToString();
-    }
-
-    /// <summary>
-    /// vr.30: the demo draws something, and its drawn bounds sit in the player's view at a size they can follow
-    /// (<see cref="Legibility"/>); a demo that only exists and plays sounds would pass otherwise. The frame alone
-    /// cannot tell: <see cref="ShotAt"/> re-aims the camera at it.
-    /// </summary>
-    static string DemoInView(GhostDemo demo, GuideTopic topic, List<string> fails)
-    {
-        var bounds = default(Bounds);
-        bool any = false;
-        // The figure's body: the material most of its parts draw with (torso, arms, rings).
-        var uses = new Dictionary<Material, int>();
-        Material body = null;
-        foreach (var r in demo.Root.GetComponentsInChildren<Renderer>())
-        {
-            if (!r.enabled)
-                continue;
-            if (any)
-                bounds.Encapsulate(r.bounds);
-            else
-                bounds = r.bounds;
-            any = true;
-            var m = r.sharedMaterial;
-            if (m == null)
-                continue;
-            uses[m] = uses.TryGetValue(m, out int n) ? n + 1 : 1;
-            if (body == null || uses[m] > uses[body])
-                body = m;
-        }
-        if (!any)
-        {
-            fails.Add($"{topic} demo draws nothing");
-            return "nothing drawn";
-        }
-        var head = VRRig.Instance.Head;
-        var to = bounds.center - head.position;
-        // A figure, not a sheet: it has no face to tilt away, so it faces along the line of sight.
-        var why = Legibility.Check(
-            head.position.ToNumerics(),
-            head.forward.ToNumerics(),
-            bounds.center.ToNumerics(),
-            to.ToNumerics(),
-            bounds.size.y,
-            out float degrees,
-            out float distance,
-            out float off,
-            out _
-        );
-        if (why != null)
-            fails.Add($"{topic} demo {why}");
-        // Fully shown, the body draws at GhostDemo.Ghost's 0.32 alpha times the demo fade (1 while it plays):
-        // under 0.25 the fade never came in. Contrast against the scene behind is not measured.
-        float alpha = body != null ? body.color.a : 0f;
-        if (alpha < 0.25f)
-            fails.Add(F($"{topic} demo body faded (alpha {alpha:0.00})"));
-        return F(
-            $"drawn {degrees:0.0} deg tall at {distance:0.00} m, {off:0} deg off the view, body alpha {alpha:0.00}"
-        );
-    }
-
     readonly Vector3[] edgeCorners = new Vector3[4];
 
-    static AccessTools.FieldRef<PracticeRun, Transform> practiceStation;
-
-    /// <summary>The practice's station root (its demo), for aiming the screenshot; null when the field moved.</summary>
-    static Transform PracticeStation(PracticeRun run)
-    {
-        try
-        {
-            practiceStation ??= GameMember.Field<PracticeRun, Transform>("station");
-            return practiceStation(run);
-        }
-        catch (System.MissingFieldException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// vr.31's first part: the comfort-first view the practice offer opens (<c>GuideStage.OpenPractice</c>'s route, by
-    /// hand: it is private) from another place in the list. Help is lit, Start stands beside Back over the rows, and resting
-    /// on Turning shows the turn dial just outside the window. "Not now" and closing the settings both end the view, and the
-    /// first comes back to where the list was. Adds what fails to <paramref name="fails"/>; fails the step only when the view
-    /// does not open.
-    /// </summary>
-    IEnumerator ComfortFromMain(List<string> fails)
-    {
-        var menu = GuideRows.Menu;
-        yield return GoToPage(menu, SettingCatalog.GuidePage);
-        GuideRows.ComfortFirst = true;
-        if (!GuideStage.OpenVRTab(menu))
-        {
-            Fail("could not open the comfort-first view from another page");
-            yield break;
-        }
-        // The idle hands point ahead; their laser would rest on a row and start its preview.
-        yield return HandsAside();
-        yield return Wait(1f);
-        ViewIs(menu, SettingsView.Practice, "Start", fails);
-        var window = SettingsWindow.On(menu);
-        if (window == null)
-        {
-            Fail("the settings window is not on show");
-            yield break;
-        }
-        var start =
-            window.ActionButton != null ? (RectTransform)window.ActionButton.transform : null;
-        if (start != null && start.IsChildOf(window.List.Viewport))
-            fails.Add("Start scrolls with the rows, not fixed over them");
-        else if (
-            start != null
-            && !(
-                Within(start, window.Plate.rectTransform, true)
-                && Within(start, window.Plate.rectTransform, false)
-            )
-        )
-            fails.Add("Start runs past the window");
-
-        var turn = Bound("Comfort", "TurnMode");
-        var cell = turn != null ? SettingPreviews.CellOf(turn) : null;
-        var stage = PreviewStage.Instance;
-        if (cell == null || !cell.gameObject.activeInHierarchy)
-            fails.Add("no Turning row on show");
-        else if (stage != null)
-        {
-            int problems = report.CurrentProblems;
-            stage.HoverEnter(turn);
-            // The 0.25 s dwell plus margin.
-            yield return Wait(0.6f);
-            if (stage.Showing != turn || !stage.DialShown)
-                fails.Add("resting on Turning shows no turn dial");
-            DrainModLog();
-            if (report.CurrentProblems > problems)
-                fails.Add("resting on Turning logged: " + report.CurrentLastProblem);
-            yield return ShotAt("vr-31-comfort-from-main", CentreOf(cell));
-            stage.HoverExit(turn);
-        }
-
-        var notNow = window.List.Items[window.List.Items.Count - 1];
-        if (ButtonOf(notNow) is { } leave)
-            leave.onClick.Invoke();
-        yield return Frames(2);
-        if (GuideRows.ComfortFirst || ItemOf(menu, "guide.Practice") == null)
-            fails.Add("Not now does not lead back to the whole list");
-
-        GuideRows.ComfortFirst = true;
-        GuideRows.Rebuild();
-        yield return Frames(2);
-        if (window.Ribbon != null)
-            window.Ribbon.onClick.Invoke();
-        yield return Frames(3);
-        if (GuideRows.ComfortFirst)
-            fails.Add("closing the settings leaves the comfort-first view on");
-        yield return OpenTitleGuide();
-    }
-
-    /// <summary>The title's settings (MainMenuMainPage.cs:218) at Practice, in the whole list.</summary>
+    /// <summary>The title's settings (MainMenuMainPage.cs:218) at Training, in the whole list.</summary>
     IEnumerator OpenTitleGuide()
     {
         var handler = FindAnyObjectByType<MainMenuPageHandler>();
@@ -932,7 +521,6 @@ internal sealed partial class SelfTestRunner
         }
         var page = handler.TransistionToPage<MainMenuSettingsPage>(new SetActivePageTransistion());
         yield return Wait(0.5f);
-        GuideRows.ComfortFirst = false;
         MoreOpen(open: false);
         if (!GuideStage.OpenVRTab(page != null ? page.SharedSettingsMenu : null))
         {
@@ -940,8 +528,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return Wait(1f);
-        if (GuideRowOf(GuideAction.Practice, GuideTopic.Count) == null)
-            Fail("the settings have no Practice row (see the [ui.guide] lines)");
+        if (IslandRowOf(null) == null)
+            Fail("the settings have no Training island row (see the [ui.guide] lines)");
     }
 
     // ---------------------------------------------------------------- WP6 slice D: prompt glyphs (D8)
@@ -1530,64 +1118,6 @@ internal sealed partial class SelfTestRunner
             Note(note);
     }
 
-    /// <summary>
-    /// vr.31 (#402 F50): a Compass given to the hand, the practice skipped on to its Holster station
-    /// (<c>PracticeFlow.Skip</c>, the walk to the body zone too), and the Compass holstered and drawn as vr.20 does
-    /// (<see cref="HolsterAndDraw"/>): the station must pass (<c>Flow.Completed</c> up by one within 2 s). Red when the
-    /// station counts only the practice's own apple (<c>PracticeRun.HotbarHolds</c> matched the apple before F50), or
-    /// hands out an apple over the held item.
-    /// </summary>
-    IEnumerator PracticeHolster(PracticeRun run, List<string> fails, System.Action<string> note)
-    {
-        yield return GiveAndHold(FindItem(SandboxActions.Items, "Compass"));
-        if (!stepOk)
-            yield break;
-        for (int i = 0; i < 3 * PracticeFlow.Stations.Length && run != null; i++)
-        {
-            if (
-                run.Flow.Current == Core.PracticeStation.Holster
-                && run.Flow.Phase == PracticePhase.Station
-            )
-                break;
-            run.Flow.Skip();
-            yield return null;
-        }
-        // The station is entered on the frame after it starts (PracticeRun.EnterStation).
-        yield return Wait(0.5f);
-        if (
-            run == null
-            || run.Flow.Current != Core.PracticeStation.Holster
-            || run.Flow.Phase != PracticePhase.Station
-        )
-        {
-            fails.Add(
-                $"setup: the practice did not come to its Holster station ({(run != null ? $"{run.Flow.Current} {run.Flow.Phase}" : "ended")})"
-            );
-            yield break;
-        }
-        var held = HeldItem();
-        if (held == null || held.name.Contains(AppleFragment))
-        {
-            fails.Add(
-                $"setup: the hand holds {(held != null ? held.name : "nothing")} at the Holster station, not the Compass"
-            );
-            yield break;
-        }
-        // The holster destroys this Item and the draw spawns a new one, so keep its name now.
-        string heldName = held.name;
-        int before = run.Flow.Completed;
-        yield return HolsterAndDraw();
-        if (!stepOk)
-            yield break;
-        yield return WaitFor(() => run == null || run.Flow.Completed > before, 2f);
-        bool passed = run != null && run.Flow.Completed > before;
-        note($"holstered a {heldName} at the Holster station: passed {passed}");
-        if (!passed)
-            fails.Add(
-                $"the Holster station did not pass with a {heldName} holstered (only the apple counts?)"
-            );
-    }
-
     /// <summary>Holds <paramref name="world"/> on the head's ray until it is the hovered target (5 s at most), then
     /// 0.6 s more for its plate: the wait before a pickup's (<see cref="TargetPrompt.TakeSeconds"/>) and the fade.</summary>
     static IEnumerator HoverOnHeadRay(Item world, Transform head)
@@ -1618,21 +1148,5 @@ internal sealed partial class SelfTestRunner
             return 0f;
         item.mainRenderer.GetPropertyBlock(glowBlock);
         return glowBlock.GetFloat(Item.PROPERTY_INTERACTABLE);
-    }
-
-    static GuideRow GuideRowOf(GuideAction action, GuideTopic topic)
-    {
-        foreach (var hover in FindObjectsByType<GuideRowHover>(FindObjectsSortMode.None))
-        {
-            var row = hover.Row;
-            if (
-                row != null
-                && row.Action == action
-                && (action != GuideAction.Demo || row.Topic == topic)
-            )
-                return row;
-        }
-        Plugin.Log.LogInfo($"[selftest] no guide row {action} {topic} on show");
-        return null;
     }
 }

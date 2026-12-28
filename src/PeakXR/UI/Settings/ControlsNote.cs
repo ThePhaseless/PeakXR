@@ -36,7 +36,7 @@ internal static class ControlsNotePatch
 
 /// <summary>
 /// A VR-only note in the Controls page's left column, under its Back button: its bindings do nothing on the
-/// controllers, and the controller layout lives in the VR Guide. No button and no <see cref="Selectable"/>, so the
+/// controllers, and the training island teaches the VR controls. No button and no <see cref="Selectable"/>, so the
 /// page's first selection (PauseMenuControlsPage.cs:126-139) and its rebind list stay the game's own.
 /// <para>
 /// Placed by hand each time the page lays out (on open and on an input-scheme change). <c>controlsMenuButtonsParent</c> is the page itself, which has no layout
@@ -49,7 +49,7 @@ internal static class ControlsNote
     internal const string Name = "PeakXR_VRControlsNote";
 
     internal const string Text =
-        "In VR these bindings are for keyboard and gamepad only. Your controller layout is in the VR Guide: Settings, Help.";
+        "In VR these bindings are for keyboard and gamepad only. Learn the VR controls on the training island: Settings, Help.";
 
     internal static void Show(PauseMenuControlsPage page)
     {

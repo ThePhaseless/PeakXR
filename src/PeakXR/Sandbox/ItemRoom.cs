@@ -207,6 +207,16 @@ internal sealed class ItemRoom : MonoBehaviour
                 Refuse(at, left, DenyReason.NotNow, "The item room is still loading or leaving.");
             return;
         }
+        if (TrainingRun.Running)
+        {
+            Refuse(
+                at,
+                left,
+                DenyReason.NotNow,
+                "The training island is open: leave it first (Settings, Help)."
+            );
+            return;
+        }
         if (!SandboxActions.Enabled)
         {
             Refuse(
@@ -237,7 +247,7 @@ internal sealed class ItemRoom : MonoBehaviour
             );
             return;
         }
-        if (entry == PracticeEntry.FromTitle && !PlaySolo())
+        if (entry == PracticeEntry.FromTitle && !SoloSession.PlaySolo())
         {
             Refuse(at, left, DenyReason.NotHere, "Play Solo did not start; item room not opened.");
             return;
@@ -253,17 +263,6 @@ internal sealed class ItemRoom : MonoBehaviour
         SandboxActions.Say("Opening the item room.");
     }
 
-    /// <summary>The title's Play Solo button (MainMenu.cs:45 -> StartSoloSession, :133): offline mode, then the
-    /// airport. It sets EnteringRoom and starts the load at once; without that, nothing is coming.</summary>
-    private static bool PlaySolo()
-    {
-        var menu = FindAnyObjectByType<MainMenu>();
-        if (menu == null || menu.playSoloButton == null)
-            return false;
-        menu.playSoloButton.onClick.Invoke();
-        return NetworkingUtilities.EnteringRoom || LoadingScreenHandler.loading;
-    }
-
     private static void Refuse(Vector3 at, bool left, DenyReason reason, string why)
     {
         SandboxActions.Say(why);
@@ -274,8 +273,6 @@ internal sealed class ItemRoom : MonoBehaviour
         }
     }
 
-    /// <summary>The pause menu's own quit (PauseMenuMainPage.cs:206): disconnecting state, then leave the room, which
-    /// loads the title (NetworkConnector.cs:219). Outside a room the title loads directly.</summary>
     private void Leave()
     {
         if (phase == Phase.Leaving)
@@ -283,19 +280,7 @@ internal sealed class ItemRoom : MonoBehaviour
         phase = Phase.Leaving;
         deadline = Time.unscaledTime + LeaveTimeout;
         SandboxActions.Say("Leaving the item room for the title.");
-        GamePause.ClosePause();
-        if (PhotonNetwork.InRoom)
-        {
-            GameHandler
-                .GetService<ConnectionService>()
-                .StateMachine.SwitchState<DisconnectingState>();
-            NetworkConnector.LeaveRoom();
-        }
-        else
-        {
-            NetworkingUtilities.EnteringRoom = false;
-            SceneManager.LoadScene(MainMenu.SceneName);
-        }
+        SoloSession.QuitToTitle();
     }
 
     private void Awake() => SceneManager.activeSceneChanged += OnScene;
@@ -703,8 +688,7 @@ internal sealed class ItemRoom : MonoBehaviour
 
     /// <summary>Every database item by bucket (zone and table, <see cref="ShelfLayout.Bucket"/>); those that cannot
     /// stand alone are logged and left out. The zone comes from what using the item does (<see cref="Effects"/>) and
-    /// from a self-lighting wick. Also finds the fire: a constructable whose built prefab is a <see cref="Campfire"/>
-    /// (the portable stove).</summary>
+    /// from a self-lighting wick. Also finds the fire (<see cref="RoomProps.FireOf"/>).</summary>
     private List<Item>[] Collect()
     {
         var buckets = new List<Item>[ShelfLayout.Buckets];
@@ -725,13 +709,8 @@ internal sealed class ItemRoom : MonoBehaviour
             foreach (var component in item.GetComponentsInChildren<Component>(true))
                 if (component != null)
                     names.Add(component.GetType().Name);
-            if (
-                firePrefab == null
-                && item.TryGetComponent<Constructable>(out var build)
-                && build.constructedPrefab != null
-                && build.constructedPrefab.GetComponentInChildren<Campfire>(true) != null
-            )
-                firePrefab = build.constructedPrefab;
+            if (firePrefab == null)
+                firePrefab = RoomProps.FireOf(item);
             var reason = !item.TryGetComponent<PhotonView>(out _)
                 ? "no PhotonView, cannot be spawned"
                 : ItemShelf.SkipReason(item.name, names);

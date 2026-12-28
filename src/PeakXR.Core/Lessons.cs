@@ -119,7 +119,11 @@ public static class LessonTable
                 new("grab", "Pick up the apple", "Reach out and close your grip on it."),
                 new("set-down", "Set it down", "Open your hand slowly."),
                 new("from-sand", "Pick it up from the sand", "Stoop and grip it."),
-                new("throw", "Throw it", "Swing your arm and open your hand."),
+                new(
+                    "throw",
+                    "Throw it",
+                    "Swing your arm and open your hand, or hold the drop button and let go."
+                ),
                 new("belt", "Put one on your belt", "Open your hand over a belt slot."),
                 new(
                     "backpack",
