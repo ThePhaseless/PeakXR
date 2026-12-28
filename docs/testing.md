@@ -1148,7 +1148,7 @@ A run on the RTX 4080 Super PC would add to the RTX 4070 numbers of #6: native W
 
 ### Controller models by hand
 
-What `vr.137b` cannot judge about the runtime's controller models. The SteamVR runs need SteamVR-MCP. Unless a row says otherwise, launch with `-force-vulkan -peakxr-selftest -peakxr-selftest-hold -peakxr-selftest-only vr.01-rig`, which stays at the title, and wait for `hold: game stays up`. `set_controller_type` and `set_hand_tracking_flavour` restart SteamVR, so call them before the launch unless the row says otherwise. The pictures stay on the test machine (see "Pictures with the runtime's controller models" above).
+What `vr.137b` cannot judge about the runtime's controller models. The SteamVR runs need SteamVR-MCP. Move both controllers right before the launch: SteamVR takes the hand role from a controller that has lain still for about 5 minutes, the step then finds `2 models listed, none held by this hand`, and a player gets the model back by picking the controller up. Unless a row says otherwise, launch with `-force-vulkan -peakxr-selftest -peakxr-selftest-hold -peakxr-selftest-only vr.01-rig`, which stays at the title, and wait for `hold: game stays up`. `set_controller_type` and `set_hand_tracking_flavour` restart SteamVR, so call them before the launch unless the row says otherwise. The pictures stay on the test machine (see "Pictures with the runtime's controller models" above).
 
 | Run | Passes when |
 | --- | --- |

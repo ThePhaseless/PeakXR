@@ -275,7 +275,7 @@ A bare hand can own a model too. SteamVR's has no buttons, so PeakXR refuses it 
 
 **Parts and buttons** (Core `ControllerGhostModel.FromRuntime`). The runtime's state moves the parts and hides some, such as the status light. PeakXR only has to know which part is which control, to colour it. `SteamVRControl` maps the node names in SteamVR's models, and `ControlsOf` settles which letter is the lower button and which the upper. The D-pad is one node, cut into four arms by the stand-in's arm positions. A part with an unknown name still moves but takes no colour, and its control shows as a dot at the stand-in's spot. This is what another runtime's names would get.
 
-**Surface.** Pads and stand-ins at menus use the game's `Universal Render Pipeline/Lit`, smoothness 0.4, no metal. They take the scene's light, and cast and take shadows. A pad uses the file's base colour and its texture only: the game's build has no variants of that shader with normal, metallic or occlusion maps, and SteamVR's models bring none. A pressed or hinted part swaps to its flat cue colour, so its letter is hidden and it casts no shadow for that time.
+**Surface.** Pads and stand-ins at menus use the game's `Universal Render Pipeline/Lit`, smoothness 0.1 (at 0.4 the sun washed black plastic out to tan), no metal. They take the scene's light, and cast and take shadows. A pad uses the file's base colour and its texture only: the game's build has no variants of that shader with normal, metallic or occlusion maps, and SteamVR's models bring none. A pressed or hinted part swaps to its flat cue colour, so its letter is hidden and it casts no shadow for that time.
 
 Log lines:
 

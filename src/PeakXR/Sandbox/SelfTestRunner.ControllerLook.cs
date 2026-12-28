@@ -198,7 +198,7 @@ internal sealed partial class SelfTestRunner
                 Fail("setup: something else turns the title's sun");
                 yield break;
             }
-            yield return LightOnGrey(light, forward, right);
+            yield return LightOnGrey(sun, light, forward, right);
             if (stepOk)
                 yield return PrintOnPrimary(forward);
         }
@@ -223,10 +223,11 @@ internal sealed partial class SelfTestRunner
     /// only from a step of 40 of 255 (<see cref="DrawnPixels"/>), and a Steam Frame's plastic (14 to 19 of 255) goes from
     /// about 11 in shade to 42 at most in full sun, mid-grey from about 92 to 195.
     /// </summary>
+    /// <param name="sun">The sun, whose shadows go hard for the last proof.</param>
     /// <param name="light">The way the sun shines, in tracking space as the other two.</param>
     /// <param name="forward">The head's level forward.</param>
     /// <param name="right">The head's level right.</param>
-    IEnumerator LightOnGrey(Vector3 light, Vector3 forward, Vector3 right)
+    IEnumerator LightOnGrey(Light sun, Vector3 light, Vector3 forward, Vector3 right)
     {
         ModelShows(false, out _, out var root);
         // Everything below hangs under it in tracking space, so the world scale changes nothing.
@@ -241,6 +242,7 @@ internal sealed partial class SelfTestRunner
         var slate = RoomProps.Lit(new Color(0.28f, 0.28f, 0.28f));
         MeshRenderer shade = null,
             plate = null;
+        var softness = sun.shadows;
         try
         {
             foreach (var part in parts)
@@ -300,6 +302,8 @@ internal sealed partial class SelfTestRunner
                 yield break;
             shade.enabled = false;
 
+            // The filter of a soft shadow is about as wide as a slim handle, whose shadow then never gets dark enough.
+            sun.shadows = LightShadows.Hard;
             // Where the shadow of the model's middle falls 0.25 m behind it, beside the model as the eye sees it.
             var spot = pad + light * (0.25f / Vector3.Dot(light, forward));
             plate = RoomProps.Box(
@@ -340,6 +344,8 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
+            if (sun != null)
+                sun.shadows = softness;
             foreach (var part in parts)
                 if (part != null)
                     part.SetPropertyBlock(null);
