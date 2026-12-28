@@ -345,6 +345,49 @@ Release-note mentions of VR in Valve's Proton 11.x: 11.0-1 "Fixed VR controller 
 - WiVRn latest v26.9 (2026-09-12); standalone headsets. Monado: PC headsets. Envision: GUI for Monado/WiVRn. ALVR: streams to SteamVR. xrizer / OpenComposite: OpenVR-to-OpenXR shims (https://vronlinux.org/docs/fossvr/).
 - Mod implications: (a) never enumerate Windows-registry runtimes or set `XR_RUNTIME_JSON` under Proton; honour a user-set value only (2026-12-27: this still holds under Proton, where PeakXR only clears a Linux path the game cannot use. On Windows PeakXR sets the variable for its own process while SteamVR runs, after checking that `steamxr_win64.json` exists (xr-availability.md).); (b) enable all controller profiles (WiVRn reports Oculus/Touch Plus); (c) no quad layers; (d) hand tracking comes from the runtime (WiVRn forwards `XR_EXT_hand_tracking`; its 26.2.3/26.9 notes mention hand-tracking and skeletal fixes); (e) user env: `PRESSURE_VESSEL_FILESYSTEMS_RW=$XDG_RUNTIME_DIR/wivrn/comp_ipc` for WiVRn (vr-prior-art.md section 4.3). Nothing else changes in code.
 
+### Keeping a picture in the headset while the game loads (2026-12-28)
+
+A load holds Unity's main thread, so the runtime gets no frames. Measured on the XRMimic rig at 72 Hz (Unity 6000.3.15f1); the frames before and after each stall run at full rate:
+
+| Load | Long frame | What it is |
+|---|---|---|
+| Start to title | 944 ms, then 140 and 102 ms | scene activation 713 ms, `Start` calls 123 ms |
+| Title to airport | 1788 ms, then 240 ms | first `SetActive` of the local player's SFX object about 890 ms, `Start` calls 440 ms, activation 212 ms, character spawn about 130 ms |
+| Airport to run | 4352 ms, then 116 ms | activation of 671,000 objects 2878 ms, `Start` calls 1276 ms, character spawn 130 ms |
+| End of run to airport | 857-898 ms | same kind |
+| Leaving to title | 864-905 ms | same kind |
+| Segment jumps | 114-318 ms | game work inside one frame |
+| Direct3D 12, first frames of a new scene | 0.7-2.5 s | the render thread is stuck inside a frame it has already begun (likely pipeline compilation; not isolated) |
+
+PeakXR's own share is about 100-250 ms of each load.
+
+Tuning Unity's loading does not help. The settings spread only the background part, which already runs at full rate; activation is one call that cannot be split:
+
+| `backgroundLoadingPriority`, upload slice and buffer | Level frame | Airport frame | Title frame |
+|---|---|---|---|
+| Default (BelowNormal, 2 ms, 16 MB) | 4352 ms | 1788 ms | 944 ms |
+| Low, 1 ms | 4328 ms | 1762 ms | 947 ms |
+| High, 4 ms, 64 MB | 4346 ms | 1786 ms | 949 ms |
+
+Holding the garbage collector off cut the level frame to 3969 ms but took the managed heap from 499 to 1084 MB, so it was rejected.
+
+SteamVR reacts fast. `openvr.h` says at `Compositor_CumulativeStats`: "If we don't get a new frame from the app in less than 2.5 frames, then we assume the app has hung and start fading back to the compositor."
+
+So `FrameKeeper` hooks the runtime's frame calls through `OpenXRFeature.HookGetInstanceProcAddr`. When Unity is late, it submits the last projection layer again from its own thread. In a prototype on Direct3D 12 the longest gap during the level load fell from 4290-4503 ms to 58-81 ms. The gaps left are garbage collections, which stop every managed thread. The picture stands still during the stall. After each repeat the thread keeps the next frame begun and gives it to Unity when Unity comes back. Closing it and making Unity wait for another one cost more: against a fake runtime with a 14 ms period, a 30 ms hitch inside a begun frame took 98 ms with the two frames after it, and 65-70 ms with the hand-over. The hand-over is free for that hitch when the runtime paces every wait to the next period. Otherwise a repeat inside a begun frame can still cost Unity about one period, and up to two for a hitch of 40-50 ms on a runtime that returns a late wait at once.
+
+What UnityOpenXR.dll 1.16.1 does, and what follows from it:
+
+- It releases the swapchain image before it calls `xrEndFrame`. A layer shows the image released last, so between the two calls the kept poses belong to another picture and nothing may be repeated.
+- `session_DestroySession` calls `xrDestroySession` and then `xrDestroyInstance` in one go, and Unity unloads the OpenXR loader right after. Our thread must be out of the runtime by then, so the hooked teardown calls wait for it without a time limit. Giving up after a while would leave the thread inside unloaded code and crash.
+
+Why Direct3D 12 only:
+
+- Direct3D 12 command queues may be used from any thread.
+- On Direct3D 11 the runtime may use Unity's immediate context from our thread while Unity draws. The one run tried there crashed within seconds.
+- On Vulkan the app must synchronise the queue around `xrBeginFrame` and `xrEndFrame`, and Unity gives C# no access to its lock.
+
+A loading ring that keeps turning would need a swapchain and a second composition layer of our own. wineopenxr still sizes every layer by the type of `layers[0]` (see Recommendation, point 6), so a second layer is broken under Proton.
+
 ---
 
 ## 7. Tooling

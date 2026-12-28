@@ -5,6 +5,7 @@
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,5 +31,10 @@
       Include="../../src/PeakXR.Preloader/RuntimeInstaller.cs"
       Link="Preloader/RuntimeInstaller.cs"
     />
+  </ItemGroup>
+
+  <!-- Threads against native calls: tested against a fake runtime. The plugin project needs the game to build. -->
+  <ItemGroup>
+    <Compile Include="../../src/PeakXR/XR/FrameKeeper.cs" Link="XR/FrameKeeper.cs" />
   </ItemGroup>
 </Project>

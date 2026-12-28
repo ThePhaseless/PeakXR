@@ -313,6 +313,7 @@ public class SettingCatalogTests
     [InlineData("Render", "HiddenAreaMask")]
     [InlineData("Render", "SharedEyeEffects")]
     [InlineData("UI", "EvenPaper")]
+    [InlineData("XR", "KeepPicture")]
     [InlineData("Debug", "PingProbe")]
     [InlineData("Avatar", "NeckDrop")]
     [InlineData("Emotes", "FullBodyEmotes")]

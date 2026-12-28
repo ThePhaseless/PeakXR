@@ -42,6 +42,10 @@ internal sealed partial class SelfTestRunner
     /// mild shove, so the speed-based launch detection does not hold the vignette as well.</summary>
     const float KnockbackForce = 60f;
 
+    /// <summary>vr.05's limit for the headset's longest time without a new frame during a load: 58-81 ms measured,
+    /// 128 ms on a busy machine, about 4300 ms when nothing keeps the picture.</summary>
+    const double MaxHeadsetGapMs = 250;
+
     static readonly List<InputDevice> xrDevices = new();
 
     // Static: one runner per process, and CA1001 would want a MonoBehaviour to be IDisposable.
@@ -54,6 +58,9 @@ internal sealed partial class SelfTestRunner
     int loadCulledFrames;
     int loadOpenFrames;
     string loadError;
+    float loadGameLongest;
+    double loadHeadsetLongest;
+    bool loadMeasured;
 
     // The run-start wake-up as WatchBeach saw it, for vr.561 (BeachWakeupCheck).
     FadeTrace beachTrace = new();
@@ -1346,13 +1353,10 @@ internal sealed partial class SelfTestRunner
         if (!VRRun || !VRSession.Active)
             return;
         loadWatching = true;
-        StartCoroutine(
-            Guard(
-                WatchLoading(),
-                Now + 300f,
-                e => loadError = e == null ? "timeout" : $"{e.GetType().Name}: {e.Message}"
-            )
-        );
+        void Failed(Exception e) =>
+            loadError = e == null ? "timeout" : $"{e.GetType().Name}: {e.Message}";
+        StartCoroutine(Guard(WatchLoading(), Now + 300f, Failed));
+        StartCoroutine(Guard(SampleLoadFrames(), Now + 300f, Failed));
         beachWatching = true;
         StartCoroutine(
             Guard(
@@ -1543,17 +1547,68 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.05: what <see cref="WatchLoading"/> saw during 04-beach.</summary>
+    /// <summary>The longest frame of the next load, for the game and for the headset. Beside <see cref="WatchLoading"/>,
+    /// whose shot would hide the long frame; never yields one itself.</summary>
+    IEnumerator SampleLoadFrames()
+    {
+        float end = Now + 30f;
+        while (!LoadingScreenHandler.loading)
+        {
+            if (!loadWatching || Now > end)
+                yield break;
+            yield return null;
+        }
+        FrameKeeper.StartMeasure();
+        while (LoadingScreenHandler.loading)
+        {
+            if (!loadWatching)
+                yield break;
+            // After the wait: a frame's length is known only in the next one, also for the load's last frame.
+            yield return null;
+            loadGameLongest = Mathf.Max(loadGameLongest, Time.unscaledDeltaTime * 1000f);
+        }
+        loadHeadsetLongest = FrameKeeper.LongestGap;
+        loadMeasured = true;
+    }
+
+    /// <summary>What is wrong with the headset's frames during the load, or null. Judged only where
+    /// <see cref="FrameKeeper"/> works: Direct3D 12 with XR.KeepPicture on.</summary>
+    string HeadsetFramesFault()
+    {
+        if (!FrameKeeper.Active)
+        {
+            bool expected =
+                BootstrapFeature.KeepPicture.Value
+                && SystemInfo.graphicsDeviceType
+                    == UnityEngine.Rendering.GraphicsDeviceType.Direct3D12;
+            return expected ? "XR.KeepPicture is on, but the last picture is not kept" : null;
+        }
+        if (!loadMeasured || loadHeadsetLongest <= 0)
+            return "the headset's frames were not measured during the load";
+        return loadHeadsetLongest > MaxHeadsetGapMs
+            ? $"the headset got no new frame for {loadHeadsetLongest:0} ms (limit {MaxHeadsetGapMs:0})"
+            : null;
+    }
+
+    /// <summary>vr.05: what <see cref="WatchLoading"/> and <see cref="SampleLoadFrames"/> saw during 04-beach.</summary>
     IEnumerator LoadingCheck()
     {
         loadWatching = false;
         var note =
             $"loading space shown {loadShownFrames} frames, game camera mask 0 in {loadCulledFrames}, "
-            + $"not 0 in {loadOpenFrames}, screenshot {loadShot}";
+            + $"not 0 in {loadOpenFrames}, screenshot {loadShot}; game's longest frame {loadGameLongest:0} ms, "
+            + (
+                FrameKeeper.Active
+                    ? $"headset's longest gap {loadHeadsetLongest:0} ms"
+                    : $"headset's frames not kept ({SystemInfo.graphicsDeviceType}, XR.KeepPicture {BootstrapFeature.KeepPicture.Value})"
+            );
         if (loadError != null)
             Fail($"watch {loadError}; {note}");
         else if (!loadSeen)
             Fail("no level load seen");
+        // Before the room's SKIP: the headset's frames do not depend on the room.
+        else if (HeadsetFramesFault() is { } fault)
+            Fail($"{fault}; {note}");
         // The load already ran, so the setting cannot be forced for it: a SKIP, not a pass that proved nothing.
         else if (!Setting("UI.Loading", "LoadingSpace", true))
             stepSkip = "UI.Loading.LoadingSpace is off; " + note;

@@ -868,6 +868,7 @@ public static class SettingCatalog
             "XR|DepthSubmission",
             "XR|StartTimeoutSeconds",
             "XR|PauseInputOnFocusLoss",
+            "XR|KeepPicture",
             "Debug|PingProbe",
             "Avatar|NeckBack",
             "Avatar|NeckDrop",
