@@ -115,7 +115,7 @@ internal sealed class SettingItem
     public string Page { get; }
 
     /// <summary>One of the rows a page's button opens.</summary>
-    public bool Advanced { get; init; }
+    public bool Advanced { get; set; }
 
     /// <summary>First under a heading: no line above it.</summary>
     public bool First { get; set; }

@@ -37,12 +37,12 @@ internal static class GameSprites
                 Wanted.Add(name);
     }
 
-    /// <summary>The sprite, or <paramref name="fallback"/> while the game has not loaded it. A miss searches once more
-    /// per scene, for sprites that arrive after the scene itself, and the name stays wanted.</summary>
-    internal static Sprite Find(string name, Sprite fallback = null)
+    /// <summary>The sprite, or null while the game has not loaded it. A miss searches once more per scene, for sprites
+    /// that arrive after the scene itself, and the name stays wanted.</summary>
+    internal static Sprite Find(string name)
     {
         if (string.IsNullOrEmpty(name))
-            return fallback;
+            return null;
         if (!Has(name) && !Missed.Contains(name))
         {
             Want(name);
@@ -51,7 +51,7 @@ internal static class GameSprites
                 if (!Has(wanted))
                     Missed.Add(wanted);
         }
-        return Has(name) ? Found[name] : fallback;
+        return Has(name) ? Found[name] : null;
     }
 
     // Held references keep the sprites through an unload of unused assets; one destroyed all the same is missing again.
@@ -91,30 +91,38 @@ internal static class GameSprites
 
 /// <summary>
 /// An icon that may be built before its sprite is loaded: it looks again each time it is switched on. Until then it
-/// shows the fallback sprite, or a crooked tile with a letter, or nothing. One graphic draws all three in its own
-/// colour, so whoever tints the icon tints the tile as well. Made by <see cref="LookKit.Icon"/>.
+/// shows our own drawing of the same thing (<see cref="IconShape"/>), or a crooked tile with a letter, or nothing. One
+/// graphic draws all of them in its own colour, so whoever tints the icon tints the tile as well. Made by
+/// <see cref="LookKit.Icon"/>.
 /// </summary>
 internal sealed class LookIcon : Image
 {
-    private string spriteName,
-        fallbackName;
+    // Of the drawing's soft edge, in units: it is drawn small.
+    private const float Rim = 1f;
+
+    private static readonly System.Numerics.Vector2[] Points = new System.Numerics.Vector2[
+        IconShape.MaxPoints
+    ];
+
+    private string spriteName;
     private TMP_Text letter;
     private int seed;
-    private bool own;
 
     /// <summary>The graphic to colour, dim or list as a button's mark.</summary>
     internal Image Image => this;
 
-    /// <summary>Whether it shows its own sprite; false for the fallback.</summary>
-    internal bool HasSprite => own && sprite != null;
+    /// <summary>Whether it shows the game's sprite.</summary>
+    internal bool HasSprite => sprite != null;
 
-    internal void Set(string name, string fallback, string letterFrom, TMP_FontAsset font)
+    /// <summary>Whether a letter stands in for the icon.</summary>
+    internal bool HasLetter => letter != null && letter.enabled;
+
+    internal void Set(string name, string letterFrom, TMP_FontAsset font)
     {
         spriteName = name;
-        fallbackName = fallback;
         preserveAspect = true;
-        GameSprites.Want(name, fallback);
-        if (!string.IsNullOrEmpty(letterFrom))
+        GameSprites.Want(name);
+        if (!string.IsNullOrEmpty(letterFrom) && IconShape.Pieces(name) == 0)
         {
             seed = CutShape.Seed(letterFrom);
             letter = LookKit.Text(
@@ -147,12 +155,9 @@ internal sealed class LookIcon : Image
 
     private void Look()
     {
-        var fallback = GameSprites.Find(fallbackName);
-        var found = GameSprites.Find(spriteName, fallback);
-        own = found != null && found != fallback;
-        sprite = found;
+        sprite = GameSprites.Find(spriteName);
         if (letter != null)
-            letter.enabled = found == null;
+            letter.enabled = !HasSprite;
         SetVerticesDirty();
     }
 
@@ -169,7 +174,7 @@ internal sealed class LookIcon : Image
             return;
         var ink = UiLook.IsLight(LookKit.Rgb(color)) ? LookKit.Window : LookKit.Cream;
         ink.a = color.a;
-        letter.color = ink;
+        LookKit.Ink(letter, ink);
     }
 
     protected override void OnPopulateMesh(VertexHelper toFill)
@@ -183,5 +188,22 @@ internal sealed class LookIcon : Image
         toFill.Clear();
         if (letter != null)
             CutPlate.Tile(toFill, seed, rectTransform.rect, color);
+        else
+            Draw(toFill);
+    }
+
+    private void Draw(VertexHelper vh)
+    {
+        var rect = rectTransform.rect;
+        float scale = Mathf.Min(rect.width, rect.height) / IconShape.Field;
+        var origin = rect.center - scale * IconShape.Field / 2f * Vector2.one;
+        for (int piece = 0; piece < IconShape.Pieces(spriteName); piece++)
+        {
+            int count = IconShape.Outline(spriteName, piece, Points, out var middle);
+            for (int i = 0; i < count; i++)
+                Points[i] *= scale;
+            var centre = new Vector2(middle.X, middle.Y) * scale;
+            CutPlate.Fill(vh, Points, count, centre, origin, color, Rim);
+        }
     }
 }

@@ -827,8 +827,8 @@ internal sealed partial class SelfTestRunner
     /// between: every text and control stands at least 12 units inside the window's crooked outline, text meets
     /// <see cref="ReadableText.MinDegrees"/>, and a fingertip can press every control (its plate has a depth). One scrollbar
     /// stands beside the rows, labels take at most two lines in English, a small step button is at least 1.8 degrees wide.
-    /// No text on the window has a halo, also the rows out of view, and every plate has the same outline after closing and
-    /// opening.
+    /// Navy text on light plates reads in the eye's pixels (<see cref="DarkInkReads"/>). No text on the window has a halo,
+    /// also the rows out of view, and every plate has the same outline after closing and opening.
     /// </summary>
     IEnumerator SettingsLayoutCheck()
     {
@@ -921,6 +921,9 @@ internal sealed partial class SelfTestRunner
         window.List.Bar.value = 0f;
         yield return Frames(2);
         yield return ShotAt("vr-223-vr-tab", CentreOf(root), 0f, hideBody: true);
+        yield return DarkInkReads(window, fails, notes);
+        if (!stepOk)
+            yield break;
 
         // No halo on any row, built or out of view, right after a scan.
         WorldCanvases.Restrip(menu);
@@ -971,6 +974,81 @@ internal sealed partial class SelfTestRunner
                     Vector3.Distance(eye, button.position)
                 )
             );
+        }
+    }
+
+    /// <summary>vr.223: navy letters on a light plate, in the eye's own pixels: the lit section, a number and a chosen
+    /// choice of General reach <see cref="Contrast.MinText"/> against their plate. Their colours always did, and the letters
+    /// were still too thin to read (<see cref="UiLook.DarkInkDilate"/>).</summary>
+    IEnumerator DarkInkReads(SettingsWindow window, List<string> fails, List<string> notes)
+    {
+        var list = window.List;
+        var texts = new List<(string Name, TMP_Text Text)>
+        {
+            ("the lit section", window.EntryParts(list.Lit).Name),
+        };
+        var seen = list
+            .Items.Where(i =>
+                !i.Drawn.Locked
+                && i.View != null
+                && Within((RectTransform)i.View.transform, list.Viewport, horizontal: false)
+            )
+            .ToList();
+        if (seen.Select(NumberOf).FirstOrDefault(n => n != null) is { } number)
+            texts.Add(("a number", number.Box.GetComponentInChildren<TMP_Text>()));
+        if (seen.Select(i => ChoicesOf(i).Find(IsChosen)).FirstOrDefault(b => b != null) is { } on)
+            texts.Add(("a chosen choice", on.GetComponentInChildren<TMP_Text>()));
+        if (texts.Count < 3)
+            fails.Add($"only {texts.Count} of 3 navy texts in view to judge");
+
+        var cam = VRRig.Instance.HeadCamera;
+        var display = XRRuntimeInfo.Display;
+        if (cam == null || display == null || display.GetRenderPassCount() == 0)
+        {
+            fails.Add("no head camera or XR display to read an eye from");
+            yield break;
+        }
+        var shown = new EyeImages(display.GetRenderPassCount());
+        var hidden = new EyeImages(display.GetRenderPassCount());
+        try
+        {
+            yield return ReadEyes(cam, display, shown);
+            foreach (var (_, text) in texts)
+                text.canvasRenderer.SetAlpha(0f);
+            yield return Frames(2);
+            yield return ReadEyes(cam, display, hidden);
+        }
+        finally
+        {
+            foreach (var (_, text) in texts)
+                if (text != null)
+                    text.canvasRenderer.SetAlpha(1f);
+        }
+        if ((shown.Problem ?? hidden.Problem) is { } problem)
+        {
+            notes.Add("navy text not judged: " + problem);
+            yield break;
+        }
+        foreach (var (name, text) in texts)
+        {
+            var points = new List<Vector3>();
+            DrawnGraphics(text.rectTransform, new List<Graphic>(), points);
+            var box = EyeBox(shown, 0, points, out float inside);
+            if (box.Area == 0 || inside < WidgetPixels.MinInside)
+            {
+                notes.Add($"{name} '{text.text}' is out of the eye's view");
+                continue;
+            }
+            float ratio = WidgetPixels.InkRatio(
+                shown.Pixels[0],
+                hidden.Pixels[0],
+                shown.Width,
+                box
+            );
+            var line = F($"{name} '{text.text}' reads {ratio:0.0}:1 in the eye");
+            notes.Add(line);
+            if (ratio < Contrast.MinText)
+                fails.Add(F($"{line}, under {Contrast.MinText}"));
         }
     }
 

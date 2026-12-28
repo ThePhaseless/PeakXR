@@ -522,6 +522,7 @@ internal sealed partial class SelfTestRunner
             )
                 fails.Add($"{when}: {t.name} is left");
         SameParts(when, menu, vanilla, fails);
+        StripLaid(when, menu, fails);
         if (open is not { } category)
             return;
 
@@ -561,16 +562,50 @@ internal sealed partial class SelfTestRunner
                 );
     }
 
+    /// <summary>The game's tabs lie in its strip as the strip's own layout puts them now. Their places cannot be compared
+    /// with a reading: they follow the size of the game's window and the number of tabs, and in a menu that was never open
+    /// flat they are still what the scene was saved with.</summary>
+    static void StripLaid(string when, SharedSettingsMenu menu, List<string> fails)
+    {
+        var strip = (RectTransform)UISettingsFeature.TabsRef(menu).transform;
+        var tabs = SettingsSections.TabsOf(menu).ConvertAll(t => (RectTransform)t.transform);
+        var before = tabs.ConvertAll(t => (t.anchoredPosition, t.rect.size));
+        LayoutRebuilder.ForceRebuildLayoutImmediate(strip);
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            var (at, size) = before[i];
+            if (size.x < 1f || size.y < 1f)
+                fails.Add($"{when}: the tab {tabs[i].name} has no size");
+            else if (
+                OffBy(at, tabs[i].anchoredPosition) > 1f
+                || OffBy(size, tabs[i].rect.size) > 1f
+            )
+                fails.Add(
+                    F(
+                        $"{when}: the tab {tabs[i].name} lies at {at:0.0}, size {size:0.0}, the strip puts it at {tabs[i].anchoredPosition:0.0}, size {tabs[i].rect.size:0.0}"
+                    )
+                );
+        }
+    }
+
     /// <summary>Whether they are on, and the parent, rect and text settings, of the header, the tab strip, Back, the content
-    /// area and the game's five tabs with their names. Tabs a mod added are left out.</summary>
+    /// area and the game's five tabs with their names. Tabs a mod added are left out, and so is what the game itself moves:
+    /// the place of a tab in its strip (<see cref="StripLaid"/>) and the scale of Back, whose animation grows it while the
+    /// mouse is on it.</summary>
     static List<(string Part, bool On, string Look)> GameLook(SharedSettingsMenu menu)
     {
         var look = new List<(string Part, bool On, string Look)>();
         void Add(string part, RectTransform rect, TMP_Text text)
         {
             var at = F(
-                $"in {(rect.parent != null ? rect.parent.name : "nothing")}, anchors {rect.anchorMin:0.00} {rect.anchorMax:0.00}, pivot {rect.pivot:0.00}, pos {rect.anchoredPosition:0.0}, size {rect.sizeDelta:0.0}, scale {rect.localScale:0.00}"
+                $"in {(rect.parent != null ? rect.parent.name : "nothing")}, pivot {rect.pivot:0.00}"
             );
+            if (rect.parent == null || !rect.parent.TryGetComponent<LayoutGroup>(out _))
+                at += F(
+                    $", anchors {rect.anchorMin:0.00} {rect.anchorMax:0.00}, pos {rect.anchoredPosition:0.0}, size {rect.sizeDelta:0.0}"
+                );
+            if (!rect.TryGetComponent<Animator>(out _))
+                at += F($", scale {rect.localScale:0.00}");
             // An auto-sized text writes its font size itself, whenever it is drawn.
             var type =
                 text == null

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.UI.World;
 using TMPro;
@@ -27,6 +28,8 @@ internal static class LookKit
     internal static readonly Color Soft = ToColor(UiLook.Soft);
     internal static readonly Color Muted = ToColor(UiLook.Muted);
     internal static readonly Color Warn = ToColor(UiLook.Warn);
+
+    private static readonly Dictionary<Material, Material> Heavy = new();
 
     /// <summary>A crooked plate, out of the raycast until the caller sets <c>raycastTarget</c>. <paramref name="id"/>
     /// names the control for good: it decides the shape.</summary>
@@ -63,22 +66,22 @@ internal static class LookKit
         return text;
     }
 
-    /// <summary>One of the game's sprites, now or once the game has loaded it. Until then <paramref name="fallbackName"/>,
-    /// else a tile with the first letter of <paramref name="letterFrom"/>, else (null) nothing.</summary>
+    /// <summary>One of the game's sprites, now or once the game has loaded it. Until then our own drawing of it
+    /// (<see cref="IconShape"/>), else a tile with the first letter of <paramref name="letterFrom"/>, else (null)
+    /// nothing.</summary>
     internal static LookIcon Icon(
         Transform parent,
         string spriteName,
         string letterFrom,
         Color color,
-        TMP_FontAsset font,
-        string fallbackName = null
+        TMP_FontAsset font
     )
     {
         var icon = UIBuild.Child<LookIcon>(parent, "Icon");
         icon.color = color;
         // A letter tile is a small flat fill, what BackdropStrip hides along with a menu's panel.
         icon.gameObject.AddComponent<PanelPart>();
-        icon.Set(spriteName, fallbackName, letterFrom, font);
+        icon.Set(spriteName, letterFrom, font);
         return icon;
     }
 
@@ -224,6 +227,37 @@ internal static class LookKit
         mark.color = color;
     }
 
+    /// <summary>The colour of a caption or sign that can be navy on a light plate. Navy letters also get the heavier
+    /// face of <see cref="UiLook.DarkInkDilate"/>, by a material: a bold style would change the widths and move the text
+    /// under the laser.</summary>
+    internal static void Ink(Graphic mark, Color ink)
+    {
+        mark.color = ink;
+        if (mark is not TMP_Text text || text.font == null)
+            return;
+        var plain = text.font.material;
+        if (!UiLook.IsLight(Rgb(ink)))
+            text.fontSharedMaterial = Heavier(plain);
+        // Only our own is taken back; a halo stays.
+        else if (Heavy.TryGetValue(plain, out var ours) && text.fontSharedMaterial == ours)
+            text.fontSharedMaterial = plain;
+    }
+
+    /// <summary>One shared copy per font. A font that stands in for missing letters takes its face weight over.</summary>
+    private static Material Heavier(Material plain)
+    {
+        if (Heavy.TryGetValue(plain, out var heavy) && heavy != null)
+            return heavy;
+        heavy = new Material(plain) { name = plain.name + " (PeakXR dark ink)" };
+        heavy.SetFloat(
+            ShaderUtilities.ID_FaceDilate,
+            plain.GetFloat(ShaderUtilities.ID_FaceDilate) + UiLook.DarkInkDilate
+        );
+        ShaderUtilities.UpdateShaderRatios(heavy);
+        Heavy[plain] = heavy;
+        return heavy;
+    }
+
     internal static System.Numerics.Vector3 Rgb(Color c) => new(c.r, c.g, c.b);
 
     private static Color ToColor(System.Numerics.Vector3 c) => new(c.X, c.Y, c.Z, 1f);
@@ -302,7 +336,7 @@ internal sealed class LookButton : Button
         {
             // The alpha says whether the control is on (LookKit.Enable).
             ink.a = mark.color.a;
-            mark.color = ink;
+            LookKit.Ink(mark, ink);
         }
     }
 }

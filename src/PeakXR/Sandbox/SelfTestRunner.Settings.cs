@@ -963,6 +963,10 @@ internal sealed partial class SelfTestRunner
             (new StandIn(at, "Bad cell") { Cell = ThrowingCell() }, "Bad cell"),
         };
         var homeless = new HomelessStandIn(at);
+        // The window still lists the stand-in of the check before this one.
+        GuideRows.Rebuild();
+        yield return Wait(FillSeconds);
+        yield return AllBuilt(menu);
         int rowsBefore = SettingsWindow.On(menu).List.Items.Count;
         using var tap = new HoldLineTap("[ui.settings] Row ");
         holdTap = tap;

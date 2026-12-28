@@ -118,7 +118,7 @@ In VR the settings (title or pause menu) are one window. The sections are on the
 
 With a gamepad, up and down go from row to row past the ones that are locked, and the bumpers change the section. Left and right on a bar change the number by the small step; keep holding for the big one.
 
-Text is at least 1.3° tall at the usual menu sizes. It gets smaller than that when `UI.MenuWidth` is small or `UI.MenuDistance` is far; the `[ui.settings] window` line in the log then says so. The sections show the game's own pictures. Until you have been in the airport once in a session, most of them show a letter instead.
+Text is at least 1.3° tall at the usual menu sizes. It gets smaller than that when `UI.MenuWidth` is small or `UI.MenuDistance` is far; the `[ui.settings] window` line in the log then says so. The sections show the game's own pictures. Until you have been in the airport once in a session, most of them show PeakXR's own drawing of the same thing.
 
 When VR stops, the settings page is the game's own again. Its VR tab then shows the same list with only PeakXR's sections, for mouse and keyboard; the VR setup and the practice need the headset.
 

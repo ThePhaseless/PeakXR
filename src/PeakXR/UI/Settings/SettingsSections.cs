@@ -17,8 +17,6 @@ internal sealed class SettingsSection
     /// <summary>The game's sprite; null for another mod's tab, which shows a letter.</summary>
     public string Icon { get; init; }
 
-    public string IconFallback { get; init; }
-
     /// <summary>The strip's button; null for one of the mod's own sections.</summary>
     public SettingsTABSButton Tab { get; init; }
 
@@ -32,8 +30,6 @@ internal sealed class SettingsSection
 /// </summary>
 internal sealed class SettingsSections
 {
-    private const string PlayersFallback = "ScoutHiker";
-
     private static readonly HashSet<string> Warned = new(StringComparer.Ordinal);
     private readonly HashSet<string> used = new(StringComparer.Ordinal);
 
@@ -48,7 +44,7 @@ internal sealed class SettingsSections
     /// <summary>Every sprite the window can show, to be picked up when the scene that has it loads.</summary>
     internal static void WantIcons()
     {
-        var names = new List<string> { PlayersFallback };
+        var names = new List<string>();
         foreach (SettingsCategory category in Enum.GetValues(typeof(SettingsCategory)))
             names.Add(IconOf(category));
         foreach (var page in SettingCatalog.Children(SettingCatalog.MainPage))
@@ -134,7 +130,6 @@ internal sealed class SettingsSections
                     Id = category.Id,
                     Title = category.Title,
                     Icon = category.Icon,
-                    IconFallback = category.Id == SettingCatalog.BodyPage ? PlayersFallback : null,
                 }
             );
             if (view == SettingsView.All)

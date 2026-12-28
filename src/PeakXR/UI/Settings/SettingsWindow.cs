@@ -64,6 +64,9 @@ internal sealed class SettingsWindow : MonoBehaviour
     // The sections with a row that matches what is typed; null with no search.
     private HashSet<string> found;
     private int shownFrame = -1;
+
+    // The size of the game's page the window was laid out in.
+    private Vector2 area;
     private int lit = -1;
 
     private static int refits;
@@ -555,13 +558,12 @@ internal sealed class SettingsWindow : MonoBehaviour
     /// as it was laid out last. It never touches a kept row unless the style changed.</summary>
     private RowStyle Frame()
     {
-        var content = (RectTransform)menu.m_settingsContentParent;
         var tracked = World ? Tracked(menu) : null;
         // The rig is lost while VR runs: the window stays as it is until it is back.
         if (World && tracked == null && laid.Style.Font != null)
             return laid.Style;
-        var size =
-            tracked != null ? WindowSize(tracked) : Vector2.Max(content.rect.size, Vector2.one);
+        area = PageSize;
+        var size = tracked != null ? WindowSize(tracked) : Vector2.Max(area, Vector2.one);
         float metersPerPixel = 0f,
             far = 0f,
             scale = SettingsWindowLayout.MonitorScale(size.x);
@@ -634,6 +636,9 @@ internal sealed class SettingsWindow : MonoBehaviour
         Log(now, metersPerPixel, far);
         return style;
     }
+
+    /// <summary>The game's content area, which the window fills on the monitor.</summary>
+    private Vector2 PageSize => ((RectTransform)menu.m_settingsContentParent).rect.size;
 
     /// <summary>The menu's canvas, less a margin: the pause menu is sized by its width in metres, so a narrower and higher
     /// window gets larger text; the title's canvas has one size.</summary>
@@ -772,14 +777,7 @@ internal sealed class SettingsWindow : MonoBehaviour
         button.onClick.AddListener(() => Click(index));
         var plate = LookKit.Plate(rect, "Plate", Color.clear, section.Id);
         UIBuild.Stretch(plate.rectTransform);
-        var icon = LookKit.Icon(
-            rect,
-            section.Icon,
-            section.Title,
-            LookKit.Soft,
-            now.Style.Font,
-            section.IconFallback
-        );
+        var icon = LookKit.Icon(rect, section.Icon, section.Title, LookKit.Soft, now.Style.Font);
         SettingRow.Put(icon.rectTransform, EntryPad, (height - IconSize) / 2f, IconSize, IconSize);
         var title = LookKit.Text(
             rect,
@@ -801,10 +799,12 @@ internal sealed class SettingsWindow : MonoBehaviour
     {
         var entry = entries[index];
         LookKit.Tint(entry.Button, entry.Plate, on ? LookKit.Yellow : Color.clear);
-        entry.Icon.color = entry.Name.color =
+        var ink =
             on ? LookKit.Window
             : found == null || found.Contains(Sections[index].Id) ? LookKit.Soft
             : LookKit.Muted;
+        entry.Icon.color = ink;
+        LookKit.Ink(entry.Name, ink);
     }
 
     /// <summary>The rows at the top of the view belong to this section now.</summary>
@@ -1013,8 +1013,11 @@ internal sealed class SettingsWindow : MonoBehaviour
             Refill();
             return;
         }
+        // On the monitor the page follows the game's own window, which settles a few frames after VR stops and which the
+        // player can drag to another size.
+        bool resized = !World && PageSize != area;
         // Once more on the next frame: a menu opened cold is filled before its parts have woken.
-        if (shownFrame < 0 || Time.frameCount <= shownFrame)
+        if (!resized && (shownFrame < 0 || Time.frameCount <= shownFrame))
             return;
         shownFrame = -1;
         try

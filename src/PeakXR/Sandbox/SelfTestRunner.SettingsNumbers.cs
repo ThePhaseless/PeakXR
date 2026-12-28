@@ -171,8 +171,10 @@ internal sealed partial class SelfTestRunner
         }
         foreach (bool high in new[] { false, true })
         {
+            // Off the button of the click before this: the laser on it makes its plate yellow. The wait is past the
+            // plates' fade.
+            yield return HandsAside();
             number.Take(high ? scale.Max : scale.Min);
-            // Past the plates' fade.
             yield return Wait(0.3f);
             foreach (var part in new[] { "Small up", "Big up", "Small down", "Big down" })
             {

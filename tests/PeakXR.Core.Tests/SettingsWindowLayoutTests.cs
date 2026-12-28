@@ -156,6 +156,29 @@ public class SettingsWindowLayoutTests
                 <= SettingsWindowLayout.MinRows
         );
 
+    // The rows' widths the headset showed in English: the pause menu at 2.2 and 2.4 m, the title.
+    [Theory]
+    [InlineData(699f, 150f, 266f)]
+    [InlineData(755f, 150f, 322f)]
+    [InlineData(642f, 129f, 230f)]
+    public void TheBar_IsTheLongestPartBesideALabel(float rows, float bar, float label)
+    {
+        Assert.False(SettingsWindowLayout.Stacked(rows));
+        float track =
+            SettingsWindowLayout.ControlWidth(rows)
+            - SettingsWindowLayout.MinRows
+            + SettingsWindowLayout.TrackMin;
+        Assert.Equal(bar, track, 0.5f);
+        Assert.True(track >= 2.9f * SettingsWindowLayout.BigStep);
+        Assert.Equal(label, SettingsWindowLayout.LabelWidth(rows), 0.5f);
+    }
+
+    [Theory]
+    [InlineData(572f, true)]
+    [InlineData(574f, false)]
+    public void TheControl_GoesUnderALabelWithoutRoom(float rows, bool stacked) =>
+        Assert.Equal(stacked, SettingsWindowLayout.Stacked(rows));
+
     [Theory]
     [InlineData(1200f, 1f)]
     [InlineData(880f, 1f)]

@@ -198,23 +198,22 @@ internal sealed partial class SelfTestRunner
         var check = new WindowCheck { Menu = menu };
         var window = SettingsWindow.On(menu);
         int sprites = 0,
-            fallbacks = 0,
-            letters = 0;
+            drawings = 0;
         foreach (var section in window.Sections.ToArray())
         {
             window.EntryOf(section.Id).onClick.Invoke();
             yield return Wait(0.3f);
             JudgeWindow(check, "title " + section.Title, still: false);
             var icon = window.EntryParts(section.Id).Icon;
-            if (icon.HasSprite)
+            if (icon.HasLetter)
+                check.Fails.Add($"title: the section {section.Title} shows a letter for its icon");
+            else if (icon.HasSprite)
                 sprites++;
-            else if (icon.sprite != null)
-                fallbacks++;
             else
-                letters++;
+                drawings++;
         }
         check.Notes.Add(
-            $"title: {sprites} sections with their icon, {fallbacks} with a stand-in, {letters} with a letter"
+            $"title: {sprites} sections with the game's icon, {drawings} with our drawing of it"
         );
         yield return ShotAt("vr-30-title", CentreOf(menu.transform));
         yield return TitleLanguages(check);
@@ -387,7 +386,8 @@ internal sealed partial class SelfTestRunner
             NamesWhole(window, "with one tab more", check.Fails);
             window.EntryOf(window.Sections[0].Id).onClick.Invoke();
             yield return Frames(2);
-            // By the last entry whose middle is in view, with the laser: this page is out of a hand's reach.
+            // By the last entry in view, with the laser: this page is out of a hand's reach. The view ends in the middle
+            // of that one, so the laser goes to its upper half.
             for (
                 int i = 0;
                 i < window.Sections.Count && !window.IsLit(SettingCatalog.HelpPage);
@@ -397,7 +397,7 @@ internal sealed partial class SelfTestRunner
                 var last = window.Sections.LastOrDefault(s => InView(window.EntryOf(s.Id)));
                 if (last == null || window.IsLit(last.Id))
                     break;
-                AimLaser(false, CentreOf(window.EntryOf(last.Id).transform));
+                AimLaser(false, UpperHalf(window.EntryOf(last.Id)));
                 yield return Wait(0.3f);
                 yield return LaserClick(false);
                 yield return Frames(2);
@@ -417,9 +417,15 @@ internal sealed partial class SelfTestRunner
             yield return OnGamepadScheme(EntryWalk(window, check.Fails));
 
             bool InView(Component entry) =>
-                side.viewport.rect.Contains(
-                    side.viewport.InverseTransformPoint(CentreOf(entry.transform))
+                side.viewport.rect.Contains(side.viewport.InverseTransformPoint(UpperHalf(entry)));
+
+            static Vector3 UpperHalf(Component entry)
+            {
+                var rect = (RectTransform)entry.transform;
+                return rect.TransformPoint(
+                    new Vector2(rect.rect.center.x, rect.rect.yMax - rect.rect.height / 4f)
                 );
+            }
         }
         finally
         {

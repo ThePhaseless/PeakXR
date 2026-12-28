@@ -1227,8 +1227,8 @@ internal sealed partial class SelfTestRunner
     static bool MaskedOut(Graphic graphic) =>
         graphic.canvasRenderer.cull && graphic.GetComponentInParent<RectMask2D>() != null;
 
-    /// <summary>The first game row drawn as buttons, or as a list, whose captions come from the game's table in capitals
-    /// and which can be changed now.</summary>
+    /// <summary>The first game row drawn as buttons, or as a list, whose captions come from the game's table without a small
+    /// letter and which can be changed now. Korean has no capitals to look for.</summary>
     static SettingItem CapitalChoices(SharedSettingsMenu menu, bool asList) =>
         SettingsWindow
             .On(menu)
@@ -1237,7 +1237,7 @@ internal sealed partial class SelfTestRunner
                 && i is { Failure: null, Drawn.Locked: false }
                 && EnumChoices.Read((IEnumSetting)i.Setting) is var raw
                 && raw.Count > 1
-                && raw.Exists(c => c.Any(char.IsUpper))
+                && raw.Exists(c => c.Any(char.IsLetter))
                 && !raw.Exists(c => c.Any(char.IsLower))
                 && (asList ? DropdownOf(i) != null : ChoicesOf(i).Count > 0)
             );

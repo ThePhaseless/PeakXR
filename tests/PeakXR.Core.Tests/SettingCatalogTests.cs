@@ -45,7 +45,7 @@ public class SettingCatalogTests
             "BiometricIcon",
             "custom",
             "IC_Weight",
-            "ScoutIcon",
+            "ScoutHiker",
             "QuestionMark",
         ];
         Assert.Equal(

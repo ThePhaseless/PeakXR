@@ -25,8 +25,11 @@ internal sealed class SettingsList : MonoBehaviour
     // Until a row is measured.
     private const float GuessedHeight = 90f;
 
+    // In canvas pixels; less than the free room over a row's text.
+    private const int EdgeFade = 14;
+
     // Of the track: a long list still leaves a thumb the laser can hit.
-    private const float MinThumb = 0.08f;
+    private const float MinThumb = 0.12f;
 
     private readonly Dictionary<string, SettingItem> known = new(StringComparer.Ordinal);
     private readonly List<string> ids = new();
@@ -62,7 +65,9 @@ internal sealed class SettingsList : MonoBehaviour
     private string refocusControl;
     private bool wasGamepad;
 
-    /// <summary>The selection goes to the lit section once: the window has just come into view.</summary>
+    /// <summary>The selection goes to the lit section once: the window has just come into view on a gamepad. Under the
+    /// keyboard and mouse scheme it ends at once, or a gamepad picked up later would lose the place it has by then.
+    /// </summary>
     internal bool Entering { get; set; }
 
     /// <summary>Unity's selection is a gamepad's focus. Under the keyboard and mouse scheme it is also what the laser
@@ -111,6 +116,8 @@ internal sealed class SettingsList : MonoBehaviour
         var list = viewport.gameObject.AddComponent<SettingsList>();
         list.window = window;
         list.scroll = SettingsWindow.Scroller(viewport, out list.content);
+        // A row at the edge fades out: a letter cut in half would stand well inside the window.
+        viewport.GetComponent<RectMask2D>().softness = new Vector2Int(0, EdgeFade);
         list.Ruler = LookKit.Text(
             root,
             "Ruler",
@@ -334,7 +341,9 @@ internal sealed class SettingsList : MonoBehaviour
         if (gamepad && focus != null)
             FollowFocus(focus);
         wasGamepad = gamepad;
-        if (gamepad && !Modal.IsOpen)
+        if (!gamepad)
+            Entering = false;
+        else if (!Modal.IsOpen)
             KeepFocus();
     }
 
@@ -539,6 +548,8 @@ internal sealed class SettingsList : MonoBehaviour
             return fresh;
         }
         item.First = fresh.First;
+        // The report's line of a feature that has failed since moves up out of them.
+        item.Advanced = fresh.Advanced;
         item.Title = fresh.Title;
         item.Note = fresh.Note;
         item.Button = fresh.Button;

@@ -201,7 +201,7 @@ public static class SettingCatalog
         new(ItemsToolsPage, "Tools", ItemsPage),
         new(ItemsGesturesPage, "Gestures", ItemsPage),
         new(ItemsFriendsPage, "Friends", ItemsPage),
-        new(BodyPage, "Players", MainPage, icon: "ScoutIcon"),
+        new(BodyPage, "Players", MainPage, icon: "ScoutHiker"),
         new(BodyYourPage, "Your body", BodyPage),
         new(BodyPlayersPage, "Players and voice", BodyPage),
         new(HelpPage, "Help", MainPage, icon: "QuestionMark"),

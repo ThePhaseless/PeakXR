@@ -12,7 +12,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 ### Changed
 
 - The settings in VR are one window with a new look. The game's sections and PeakXR's stand in one list on the left, all rows in one list on the right, and each PeakXR row says in its own line what it does. A click on a section takes you there. The game's own settings have the same rows, with the game's names, choices and order. PeakXR's Controls and Graphics are now called VR controls and VR graphics. (#455, #463)
-- Numbers in the VR settings have small and big plus and minus buttons, a bar you can press or drag, and a number pad that opens from the number. With a gamepad, left and right on the bar change the number.
+- Numbers in the VR settings have small and big plus and minus buttons, a wide bar you can press or drag, and a number pad that opens from the number. With a gamepad, left and right on the bar change the number.
 - Short choices in the VR settings are buttons, such as Off and On, where you used to open a list.
 - The keyboard in the headset has the same look. A laser click between the keys or on its edge no longer goes through to the menu behind it and closes it.
 - A setting of another mod that cannot be drawn in VR now shows its name and "Can't be shown here.", and the settings around it keep working.

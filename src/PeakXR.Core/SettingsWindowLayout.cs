@@ -33,6 +33,9 @@ public static class SettingsWindowLayout
     public const float SmallStep = 36f;
     public const float StepGap = 5f;
     public const float TrackMin = 90f;
+
+    /// <summary>The bar beside a label: over three big buttons, clearly the longest part of the control.</summary>
+    public const float TrackWide = 150f;
     public const float NumberBox = 84f;
     public const float ScrollBar = 20f;
     public const float ScrollGap = 14f;
@@ -43,6 +46,10 @@ public static class SettingsWindowLayout
     public const float SideEntryMax = 52f;
     public const float SideGap = 4f;
     public const float MinLabel = 200f;
+
+    /// <summary>What a label keeps before the bar grows over <see cref="TrackMin"/>: the names take two lines, and no
+    /// English word is longer.</summary>
+    public const float RoomyLabel = 230f;
 
     /// <summary>Between a label and the control beside it.</summary>
     public const float LabelGap = 14f;
@@ -98,15 +105,21 @@ public static class SettingsWindowLayout
 
     /// <summary>Whether the control goes under the label, because beside it the label would get less than
     /// <see cref="MinLabel"/>. The width is in the rows' own units, after <see cref="RowsScale"/>.</summary>
-    public static bool Stacked(float rowsWidth) => Beside(rowsWidth) < MinLabel;
+    public static bool Stacked(float rowsWidth) => rowsWidth - LabelGap - MinRows < MinLabel;
 
-    /// <summary>The width of a row's control: the whole row when stacked, else half of it, never under what a number
-    /// needs.</summary>
+    /// <summary>The width of a row's control: the whole row when stacked, else what the bar of
+    /// <see cref="TrackWide"/> needs, less where the label would get under <see cref="RoomyLabel"/>.</summary>
     public static float ControlWidth(float rowsWidth) =>
-        Stacked(rowsWidth) ? rowsWidth : MathF.Max(MinRows, rowsWidth / 2f);
+        Stacked(rowsWidth)
+            ? rowsWidth
+            : Math.Clamp(
+                rowsWidth - LabelGap - RoomyLabel,
+                MinRows,
+                MinRows - TrackMin + TrackWide
+            );
 
     public static float LabelWidth(float rowsWidth) =>
-        Stacked(rowsWidth) ? rowsWidth : Beside(rowsWidth);
+        Stacked(rowsWidth) ? rowsWidth : rowsWidth - LabelGap - ControlWidth(rowsWidth);
 
     /// <summary>Whether a choice is shown as buttons side by side: two or three, each with its caption on one line.
     /// <paramref name="widest"/> is the widest caption alone, <paramref name="room"/> the control's width.</summary>
@@ -136,7 +149,4 @@ public static class SettingsWindowLayout
         float inView = MathF.Floor(left / min - 0.5f) + 0.5f;
         return new(inView >= 1f ? left / inView : min, head, 0f, true);
     }
-
-    static float Beside(float rowsWidth) =>
-        rowsWidth - LabelGap - MathF.Max(MinRows, rowsWidth / 2f);
 }
