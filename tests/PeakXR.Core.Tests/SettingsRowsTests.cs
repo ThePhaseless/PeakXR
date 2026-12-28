@@ -56,6 +56,7 @@ public class SettingsRowsTests
     [InlineData(3.6f, true, 0f, 10f, "4")]
     [InlineData(1.234f, false, 0f, 3f, "1.23")]
     [InlineData(12.34f, false, 0f, 50f, "12.3")]
+    [InlineData(30f, false, 15f, 90f, "30")]
     [InlineData(123.4f, false, 0f, 500f, "123")]
     public void Format(float value, bool integral, float min, float max, string expected)
     {

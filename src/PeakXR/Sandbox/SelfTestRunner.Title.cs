@@ -91,8 +91,13 @@ internal sealed partial class SelfTestRunner
             );
             stepNote = before;
         }
-        if (!stepOk)
-            yield break;
+        if (stepOk)
+            yield return PlayOffline(popup);
+    }
+
+    /// <summary>Answers the connection popup with a laser pull on PLAY OFFLINE.</summary>
+    IEnumerator PlayOffline(string popup)
+    {
         var button = PlayOfflineButton();
         if (button == null)
         {

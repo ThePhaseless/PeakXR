@@ -69,14 +69,14 @@ public readonly record struct NumberScale(
         }
     }
 
-    /// <summary>Both ends, for the number pad: "15.0 to 90.0".</summary>
+    /// <summary>Both ends, for the number pad: "15 to 90".</summary>
     public string Range => Number(Min) + " to " + Text(Max);
 
     public string Text(float value) => Number(value) + Suffix;
 
-    /// <summary><see cref="Text"/> without its suffix.</summary>
+    /// <summary><see cref="Text"/> without its suffix. A whole number leaves a single decimal out: "30", "22.5".</summary>
     public string Number(float value) =>
-        Shown(value).ToString("F" + Decimals, CultureInfo.InvariantCulture);
+        Shown(value).ToString(Decimals == 1 ? "0.#" : "F" + Decimals, CultureInfo.InvariantCulture);
 
     public bool AtMin(float value) => Shown(value) <= Shown(Min);
 
