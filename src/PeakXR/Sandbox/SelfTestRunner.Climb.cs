@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
@@ -72,6 +73,10 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.42-rope-hand-over-hand", 50f, RopeStep());
         yield return WarpBack();
         yield return HandStep("vr.43d-rope-to-vine", 90f, RopeToVineStep());
+        yield return WarpBack();
+        yield return Restoring("vr.42f-rope-to-rock", 180f, LineToRockStep(chain: false));
+        yield return WarpBack();
+        yield return Restoring("vr.43f-chain-to-rock", 180f, LineToRockStep(chain: true));
         yield return WarpBack();
         yield return HandStep("vr.44-piton-hang", 30f, PitonStep());
         yield return Restoring("vr.46-lunge", 45f, LungeStep());
@@ -1085,6 +1090,22 @@ internal sealed partial class SelfTestRunner
             2f,
             FormattableString.Invariant(
                 $"grip on the rope did not grab it (first pick {Mathf.Sqrt(best):0.00} m from the reach point, {segment.position.y - reach.y:0.00} m above it; hand {off:0.00} m off the nearest segment after the reach, {atGrip:0.00} m at the grip; {state}; {StanceNote()}; {Interact.PhysicalInteraction.LastGripNote}; {TraversalGrips.LastNote})"
+            )
+        );
+    }
+
+    /// <summary>Until <see cref="testRope"/> hangs still: a warp beside it or a new wall behind it sets it swinging.</summary>
+    IEnumerator RopeStill()
+    {
+        float Fastest() =>
+            testRope
+                .GetRopeSegments()
+                .Max(segment => segment.GetComponent<Rigidbody>().linearVelocity.magnitude);
+        float from = Now;
+        yield return WaitFor(() => Fastest() < 0.3f, 10f);
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] the rope's fastest part at {Fastest():0.00} m/s after {Now - from:0.0} s"
             )
         );
     }

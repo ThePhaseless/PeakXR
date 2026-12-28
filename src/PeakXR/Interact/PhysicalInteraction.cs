@@ -157,6 +157,10 @@ internal static class PhysicalInteraction
         /// long as it stays closed and the body flies (<see cref="RetryClimb"/>).</summary>
         public bool Catching;
 
+        /// <summary>The grip closed on a hold while the other hand still held a rope or vine: it waits, pulls nothing, and
+        /// takes the hold it is on when the line is let go (<see cref="RetryClimb"/>).</summary>
+        public bool FromLine;
+
         public Hand(bool left) => Left = left;
     }
 
@@ -406,9 +410,9 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// This hand holds something through its grip, so opening it lets go: a wall climb (through its top-out walk), a
-    /// rope, vine or handle, the second hand on the held item, the held item itself when opening drops it
-    /// (<c>ReleaseToDrop</c>, armed), a friend it lifts, or your own pack it carries (Inventory.PackHold, Held or
-    /// Worn). What <see cref="GripToggle"/> may latch.
+    /// rope, vine or handle, a hold it waits on beside a rope (<see cref="Hand.FromLine"/>), the second hand on the held
+    /// item, the held item itself when opening drops it (<c>ReleaseToDrop</c>, armed), a friend it lifts, or your own pack
+    /// it carries (Inventory.PackHold, Held or Worn). What <see cref="GripToggle"/> may latch.
     /// </summary>
     internal static bool GripHolds(bool left)
     {
@@ -423,6 +427,7 @@ internal static class PhysicalInteraction
                 && InteractConfig.Instance.ReleaseToDrop
             )
             || WorldGripHolds(left)
+            || hand.FromLine
             || Inventory.PackHold.Instance.Carrying(left);
     }
 
@@ -1689,9 +1694,17 @@ internal static class PhysicalInteraction
                 else
                 {
                     action = GripPressAction.None;
+                    // CanClimb is false for as long as the body is on a rope or vine (CharacterClimbing.cs:601-608), so the
+                    // hand waits on the rock for the other one to let the line go.
+                    if (OnLine(c))
+                    {
+                        hand.FromLine = true;
+                        hand.ClimbRetryUntil = now + LineWait;
+                        Affordance.Contact(hand.Left);
+                    }
                     // CanClimb is false for 0.2 s after any climb ends (CharacterClimbing.cs:595-599,
                     // Character.cs:1183-1185): a quick regrab after a drop would be lost, so it waits that out.
-                    if (RegrabCooldown(c))
+                    else if (RegrabCooldown(c))
                         hand.ClimbRetryUntil = now + RegrabWait;
                     else
                         DenyClimb(c, rig, hand.Left, pos);
@@ -1722,7 +1735,7 @@ internal static class PhysicalInteraction
         hand.AimedTaker = action == GripPressAction.Interact && ctx.PointedAtTaker;
         // Nothing takes this grip: a missed catch, or an interact on nothing or that the game swallows.
         bool unclaimed =
-            action == GripPressAction.None
+            (action == GripPressAction.None && !hand.FromLine)
             || (
                 action == GripPressAction.Interact
                 && !refusedLine
@@ -1746,11 +1759,7 @@ internal static class PhysicalInteraction
             );
         // A wall-like surface the game will not grab, and nothing else took the grip: the hand slides off it.
         else if (probeRefused && unclaimed)
-            Affordance.Deny(
-                hand.Left,
-                probePoint,
-                probeAngle > 90f ? DenyReason.Overhang : DenyReason.TooFlat
-            );
+            DenySlope(hand.Left);
         // On rock past the game's reach from the camera, or closed short of a climbable wall (rock just past the grab
         // reach would otherwise get no cue at all, VR run 64): "too far". Not yet for a grip that keeps catching in
         // the air: the body may still carry the hand into reach, and one that never gets there hears it on landing.
@@ -1842,6 +1851,14 @@ internal static class PhysicalInteraction
             Affordance.Hints ? DenyHint.Range(t.position, at, cfg.GrabRadius) : default
         );
     }
+
+    /// <summary>The probe's rock is too flat or overhangs too far for the game to grab.</summary>
+    private static void DenySlope(bool left) =>
+        Affordance.Deny(
+            left,
+            probePoint,
+            probeAngle > 90f ? DenyReason.Overhang : DenyReason.TooFlat
+        );
 
     /// <summary>The probe's rock is past the reach: past the game's reach from the camera, "too far" with where that
     /// reach ends; just past the grab reach (<see cref="HoldVerdict.Approach"/>), "too far" with the hand's reach.</summary>
@@ -3429,10 +3446,16 @@ internal static class PhysicalInteraction
     /// <summary>Seconds a climb grip waits out the game's regrab cooldown while it stays closed.</summary>
     private const float RegrabWait = 0.25f;
 
+    /// <summary>The same after a rope or vine was let go. The first look past the cooldown decides either way, so the room
+    /// only covers slow frames.</summary>
+    private const float LineWait = 0.5f;
+
+    /// <summary>On a rope or a vine (a chain is a <c>JungleVine</c> too): the game starts no wall climb from there.</summary>
+    private static bool OnLine(Character c) => c.data.isRopeClimbing || c.data.isVineClimbing;
+
     /// <summary>Only the 0.2 s after a climb ended keeps <c>CanClimb</c> false (CharacterClimbing.cs:595-610), not a
     /// rope or vine.</summary>
-    private static bool RegrabCooldown(Character c) =>
-        c.data.sinceClimb < 0.2f && !c.data.isRopeClimbing && !c.data.isVineClimbing;
+    private static bool RegrabCooldown(Character c) => c.data.sinceClimb < 0.2f && !OnLine(c);
 
     /// <summary>Longest a closed climb grip waits for the body to recover from a tumble: control from 0 to the
     /// game's climb hold takes 0.5 s (<see cref="TraversalRefusal.ClimbHoldWait"/>).</summary>
@@ -3476,11 +3499,21 @@ internal static class PhysicalInteraction
     /// (<see cref="Hand.Catching"/>) probes every frame while it stays closed and the body flies, and climbs on the
     /// first hold once the body can hold a climb. So does a hand still closed on its rescue hook when the pull lets go
     /// (<see cref="CatchWithHookHand"/>): it keeps its grab until a climb starts, so a release short of one still drops.
+    /// A grip on a hold beside the line the other hand holds (<see cref="Hand.FromLine"/>) waits until that line is let go,
+    /// then has the cooldown's time: off the hold by then it takes nothing.
     /// </summary>
     private static void RetryClimb(Hand hand, Character c, VRRig rig, InteractConfig cfg, float now)
     {
         if (hand.ClimbRetryUntil < 0f)
+        {
+            hand.FromLine = false;
             return;
+        }
+        if (hand.FromLine && OnLine(c) && hand.Grip.Held)
+        {
+            hand.ClimbRetryUntil = now + LineWait;
+            return;
+        }
         // The hook hand (still on its grab) catches on its feet too, until its window ends.
         bool catching =
             hand.Catching
@@ -3520,6 +3553,15 @@ internal static class PhysicalInteraction
         UseProbe(hold);
         if (hold.Verdict != HoldVerdict.Grab)
         {
+            if (hand.FromLine)
+                Plugin.Log.LogInfo(
+                    $"[interact] the {(hand.Left ? "left" : "right")} fist beside the line takes nothing: {hold.Verdict}, hit {hold.Hit}, {hold.Angle:0} deg"
+                );
+            // The hand is no longer on a hold the game takes: said as at a press.
+            if (hand.FromLine && probeRefused)
+                DenySlope(hand.Left);
+            else if (hand.FromLine)
+                DenyReach(hand.Left, rig, t.position, cfg);
             if (!catching)
                 hand.ClimbRetryUntil = -10f;
             return;

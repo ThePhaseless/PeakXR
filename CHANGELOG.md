@@ -39,6 +39,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 
 ### Fixed
 
+- From a rope, vine or chain to the rock: close your free hand on the rock, then let the line go, and that hand holds you. Before, the grip on the rock was lost without a sign and you fell.
 - Opening your hand drops the item it picked up, also one that had lain untouched since the level loaded. Some of those stayed in the open hand.
 
 If you update by hand, delete `BepInEx/plugins/PeakXR` and `BepInEx/patchers/PeakXR` before you copy the new version.
