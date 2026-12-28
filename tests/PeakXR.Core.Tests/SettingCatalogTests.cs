@@ -36,6 +36,29 @@ public class SettingCatalogTests
     }
 
     [Fact]
+    public void EveryCategory_AndNoOtherPage_HasAnIcon()
+    {
+        string[] expected =
+        [
+            "Shield",
+            "Reticle_Grasp",
+            "BiometricIcon",
+            "custom",
+            "IC_Weight",
+            "ScoutHiker",
+            "QuestionMark",
+        ];
+        Assert.Equal(
+            expected,
+            SettingCatalog.Children(SettingCatalog.MainPage).Select(p => p.Icon)
+        );
+        Assert.All(
+            SettingCatalog.Pages.Where(p => p.Parent != SettingCatalog.MainPage),
+            p => Assert.Null(p.Icon)
+        );
+    }
+
+    [Fact]
     public void Pages_AreAConsistentTree()
     {
         var ids = SettingCatalog.Pages.Select(p => p.Id).ToList();
@@ -79,21 +102,18 @@ public class SettingCatalogTests
         Assert.All(SettingCatalog.Pages, p => Assert.False(string.IsNullOrWhiteSpace(p.Title)));
 
     [Fact]
-    public void CategoryTitles_FitTheColumn() =>
+    public void CategoryTitles_FitTheSectionList() =>
         Assert.All(
             SettingCatalog.Children(SettingCatalog.MainPage),
-            c => Assert.True(c.Title.Length <= 9, $"'{c.Title}' is {c.Title.Length} long")
+            c => Assert.True(c.Title.Length <= 13, $"'{c.Title}' is {c.Title.Length} long")
         );
 
     [Fact]
-    public void PageTitlesOfACategory_FitOneChipRowWithAdvanced()
+    public void NoSectionOfTheMod_IsNamedLikeOneOfTheGame()
     {
+        string[] game = ["General", "Controls", "Accessibility", "Graphics", "Audio"];
         foreach (var category in SettingCatalog.Children(SettingCatalog.MainPage))
-        {
-            int letters =
-                SettingCatalog.Children(category.Id).Sum(p => p.Title.Length) + "Advanced".Length;
-            Assert.True(letters <= 44, $"{category.Id}: {letters} letters");
-        }
+            Assert.DoesNotContain(category.Title, game);
     }
 
     [Theory]
@@ -115,12 +135,19 @@ public class SettingCatalogTests
     }
 
     [Fact]
-    public void EveryHint_IsOneShortSentence()
+    public void OnlyPagesThatAskForSomething_HaveAHint_AndItIsOneShortSentence()
     {
-        foreach (var page in SettingCatalog.Pages)
+        Assert.Equal(
+            [
+                SettingCatalog.ItemsBeltPage,
+                SettingCatalog.SetupPage,
+                SettingCatalog.HelpTroubleshootingPage,
+            ],
+            SettingCatalog.Pages.Where(p => p.Hint != null).Select(p => p.Id)
+        );
+        foreach (var page in SettingCatalog.Pages.Where(p => p.Hint != null))
         {
             string hint = page.Hint;
-            Assert.False(string.IsNullOrWhiteSpace(hint), page.Id);
             Assert.True(hint.Length <= 110, $"{page.Id}: hint is {hint.Length} long");
             Assert.EndsWith(".", hint, StringComparison.Ordinal);
             Assert.True(
@@ -160,7 +187,7 @@ public class SettingCatalogTests
     [Fact]
     public void EveryOrdinaryLeaf_HasOneToSevenMainRows()
     {
-        // SettingsPageLayout.PageRows: what the page shows without scrolling at UI.TextScale 1.
+        // More under one small heading is a list to search, not to read.
         foreach (var page in SettingCatalog.Pages)
         {
             if (!IsLeaf(page.Id) || Array.IndexOf(Specials, page.Id) >= 0)
@@ -168,10 +195,7 @@ public class SettingCatalogTests
             int main = SettingCatalog.Rows.Count(r =>
                 r.Page == page.Id && r.Tier == SettingTier.Main
             );
-            Assert.True(
-                main is >= 1 and <= SettingsPageLayout.PageRows,
-                $"{page.Id}: {main} main rows"
-            );
+            Assert.True(main is >= 1 and <= 7, $"{page.Id}: {main} main rows");
         }
     }
 

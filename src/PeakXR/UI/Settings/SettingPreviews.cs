@@ -16,25 +16,30 @@ using UnityEngine.EventSystems;
 namespace PeakXR.UI.Settings;
 
 /// <summary>
-/// Preview registry for the VR settings tab: which row is on screen for which entry, and what each entry
+/// Preview registry for the VR settings tab: which row stands for which entry, and what each entry
 /// previews (<see cref="SettingPreviewTable"/>, by section and key). Feature code is never touched; values are
 /// read back from <see cref="Plugin.Settings"/>. VR only: in flat play the rows behave as before.
 /// </summary>
 internal static class SettingPreviews
 {
     private static readonly Dictionary<ConfigEntryBase, PreviewKind> kinds = new();
-    private static readonly Dictionary<ConfigEntryBase, SettingsUICell> cells = new();
+    private static readonly Dictionary<ConfigEntryBase, RectTransform> cells = new();
 
-    /// <summary>A row was spawned for <paramref name="entry"/>: remember it and listen for the laser.</summary>
-    public static void Track(ConfigEntryBase entry, SettingsUICell cell)
+    /// <summary><paramref name="cell"/> is <paramref name="entry"/>'s row: remember it and listen for the laser.</summary>
+    public static void Track(ConfigEntryBase entry, RectTransform cell)
     {
+        if (!cell.TryGetComponent<RowHover>(out var hover))
+            hover = cell.gameObject.AddComponent<RowHover>();
+        hover.Entry = entry;
         cells[entry] = cell;
-        cell.gameObject.AddComponent<RowHover>().Entry = entry;
     }
 
-    /// <summary>The live row of an entry, or null once the tab was switched or closed.</summary>
-    public static SettingsUICell CellOf(ConfigEntryBase entry) =>
+    /// <summary>The row of an entry that came into view last; null when it is gone.</summary>
+    public static RectTransform CellOf(ConfigEntryBase entry) =>
         entry != null && cells.TryGetValue(entry, out var cell) && cell != null ? cell : null;
+
+    /// <summary>A row was switched on: an entry can have one in each menu's window, and the one in view counts.</summary>
+    internal static void Shown(ConfigEntryBase entry, RectTransform cell) => cells[entry] = cell;
 
     public static PreviewKind KindOf(ConfigEntryBase entry)
     {
@@ -73,7 +78,19 @@ internal sealed class RowHover : MonoBehaviour, IPointerEnterHandler, IPointerEx
             PreviewStage.Instance.HoverEnter(Entry);
     }
 
-    public void OnPointerExit(PointerEventData eventData)
+    public void OnPointerExit(PointerEventData eventData) => Leave();
+
+    private void OnEnable()
+    {
+        // Null while the component is being added.
+        if (Entry != null)
+            SettingPreviews.Shown(Entry, (RectTransform)transform);
+    }
+
+    // A row scrolled out of view is switched off under the laser, and an inactive object gets no exit event.
+    private void OnDisable() => Leave();
+
+    private void Leave()
     {
         if (PreviewStage.Instance != null)
             PreviewStage.Instance.HoverExit(Entry);
@@ -81,9 +98,7 @@ internal sealed class RowHover : MonoBehaviour, IPointerEnterHandler, IPointerEx
 }
 
 /// <summary>
-/// Shows what a settings row does for a moment after it is changed (or rested on with the laser): its description and
-/// when it applies in the VR page's description strip (<see cref="VRTabGrid.Footer"/>), plus a sample of the effect
-/// where it lives:
+/// Shows what a settings row does for a moment after it is changed (or rested on with the laser), where it lives:
 /// the vignette, the edge glow, a turn dial, a walk-direction arrow, the HUD or wrist outline, belt slot spheres,
 /// a sample name tag, a controller pulse, a partial fade, or the menu re-placed at its new distance. Previews
 /// never move the player, press game input or send anything over the network; everything is built on first use
@@ -91,21 +106,16 @@ internal sealed class RowHover : MonoBehaviour, IPointerEnterHandler, IPointerEx
 /// </summary>
 internal sealed class PreviewStage : MonoBehaviour
 {
-    /// <summary>A preview's text is in the description strip (self-test).</summary>
-    internal bool ShowsText => shown && VRTabGrid.Footer != null;
+    /// <summary>The entry whose preview is on show; null for none (self-test).</summary>
+    internal ConfigEntryBase Showing => shown ? entry : null;
 
     /// <summary>The turn dial is drawn (self-test).</summary>
     internal bool DialShown => ring != null && ring.gameObject.activeSelf;
 
-    /// <summary>Seconds the last change keeps its text up (self-test).</summary>
-    internal float ChangeShowSeconds { get; private set; }
-
-    /// <summary>A change's preview is on show, not a hover's (self-test).</summary>
-    internal bool ShowsChange => clock.Active && !clock.FromHover;
     private const float LineWidth = 0.004f;
 
-    /// <summary>The strip text's side space (TMP margin), as <see cref="VRTabGrid"/> builds it.</summary>
-    private const float StripMargin = 16f;
+    /// <summary>The turn dial's radius as a share of the window's height.</summary>
+    private const float DialShare = 0.045f;
     private const float SnapStepSeconds = 0.6f;
     private const float PreviewFade = 0.6f;
     private const float ReplaceDelay = 0.35f;
@@ -142,9 +152,6 @@ internal sealed class PreviewStage : MonoBehaviour
     private ConfigEntryBase replaceEntry;
     private Canvas replaceCanvas;
     private float replaceAt = -1f;
-
-    /// <summary>The hint of the row the laser is on (a page row), shown in the strip while no preview shows.</summary>
-    private string hint;
 
     /// <summary>The menu panel the previewed row is on, picked once per show: the sample name tag stands above it.</summary>
     private RectTransform sampleWindow;
@@ -215,7 +222,7 @@ internal sealed class PreviewStage : MonoBehaviour
             return;
         }
         if (change)
-            StartChange(target);
+            clock.Change();
         // Before shown is set: a second show of the same entry is not fresh, so the tag keeps its panel.
         bool fresh = !shown || entry != target;
         if (entry != target || kind != SettingPreviews.KindOf(target))
@@ -223,76 +230,19 @@ internal sealed class PreviewStage : MonoBehaviour
         entry = target;
         kind = SettingPreviews.KindOf(target);
         visual = change || SettingPreviewTable.VisualOnHover(kind);
-        // FillFooter reads it, and Update sets it only on the next frame.
         shown = true;
         if (sampleTag == null)
             BuildSamples();
-        if (cell.m_text != null && tagText.font != cell.m_text.font)
-            tagText.font = cell.m_text.font;
+        var font = SettingsWindow.FontOf(cell);
+        if (font != null && tagText.font != font)
+            tagText.font = font;
         if (fresh)
         {
             var canvas = cell.GetComponentInParent<Canvas>();
             sampleWindow = canvas != null ? (RectTransform)canvas.rootCanvas.transform : null;
         }
-        FillFooter();
         if (change)
             OnChange(cell);
-    }
-
-    /// <summary>The hint of the row the laser is on, or null when it left; the strip shows it while no preview
-    /// shows.</summary>
-    public void Hint(string text)
-    {
-        hint = text;
-        FillFooter();
-    }
-
-    /// <summary>
-    /// Writes the description strip of the page on show, when it has one: while a preview shows, its apply note in the
-    /// game's warning red, then its description on the same paragraph (the strip holds two lines); else the hint of the row the laser is on; else,
-    /// outside the comfort-first view, the page's own hint. Again after every fill, so a refill under a showing
-    /// preview puts the text back.
-    /// </summary>
-    public void FillFooter()
-    {
-        var footer = VRTabGrid.Footer;
-        if (footer == null)
-            return;
-        string text;
-        if (shown && entry != null)
-        {
-            var def = entry.Definition;
-            var note = SettingPreviewTable.ApplyNote(def.Section, def.Key);
-            var description = NoParse(entry.Description?.Description);
-            text = note != null ? $"<color=#FF7575>{note}</color> {description}" : description;
-        }
-        else if (hint != null)
-            text = hint;
-        else if (!(Guide.GuideRows.ComfortFirst && Guide.GuideRows.Shown))
-            text = VRTab.PageHint;
-        else
-            text = null;
-        footer.text = text ?? "";
-        // Room on the right for the turn dial.
-        float right =
-            shown && kind == PreviewKind.Turn ? footer.rectTransform.rect.height : StripMargin;
-        footer.margin = new Vector4(StripMargin, 0f, right, 0f);
-    }
-
-    /// <summary>A change that waits for a restart stays up until its text can be read through: at 1.8 s, one
-    /// click flashed the note by unread (b52, #316).</summary>
-    private void StartChange(ConfigEntryBase target)
-    {
-        var def = target.Definition;
-        var note = SettingPreviewTable.ApplyNote(def.Section, def.Key);
-        if (note == null)
-        {
-            clock.Change();
-            ChangeShowSeconds = PreviewClock.ChangeSeconds;
-            return;
-        }
-        ChangeShowSeconds = PreviewClock.ReadSeconds($"{target.Description?.Description} {note}");
-        clock.Play(ChangeShowSeconds);
     }
 
     private void Update()
@@ -337,7 +287,7 @@ internal sealed class PreviewStage : MonoBehaviour
         {
             if (shown)
                 HideAll();
-            // A preview its row cannot show ends, so a long restart note held off the page does not hold hovers back.
+            // A preview its row cannot show ends, so it does not hold back a hover on the next.
             if (clock.Active)
                 clock.End();
             return;
@@ -350,7 +300,7 @@ internal sealed class PreviewStage : MonoBehaviour
 
     // ---- change side effects (once per change, never per frame) ----
 
-    private void OnChange(SettingsUICell cell)
+    private void OnChange(RectTransform cell)
     {
         var now = Time.unscaledTime;
         switch (kind)
@@ -400,10 +350,6 @@ internal sealed class PreviewStage : MonoBehaviour
         VRFade.Clear(fadeOwner);
     }
 
-    /// <summary>Config text is shown as typed: a '&lt;' in a value or description is not a TMP tag.</summary>
-    private static string NoParse(string s) =>
-        string.IsNullOrEmpty(s) ? s : "<noparse>" + s.Replace("</noparse>", "") + "</noparse>";
-
     /// <summary>The 3D samples, built on the first show: the name tag, the lines and the slot spheres.</summary>
     private void BuildSamples()
     {
@@ -450,8 +396,8 @@ internal sealed class PreviewStage : MonoBehaviour
         line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         line.receiveShadows = false;
         line.sharedMaterial = lineMaterial;
-        // Over every converted menu (DrawOrder.WorldCanvas): the dial lies on the menu's own strip, and URP sorts
-        // transparents by sorting order first, so at 0 the plate and the strip would be blended over it.
+        // Over every converted menu (DrawOrder.WorldCanvas): URP sorts transparents by sorting order
+        // first, so at 0 the menu would be blended over a sample that touches it.
         line.sortingOrder = DrawOrder.HandUi;
         go.SetActive(false);
         return line;
@@ -543,29 +489,16 @@ internal sealed class PreviewStage : MonoBehaviour
         rim.Show(color);
     }
 
-    /// <summary>Top-down dial at the right end of the description strip: the needle turns as your view would, the
-    /// player never does. Not drawn without a strip.</summary>
+    /// <summary>Top-down dial just outside the window beside the row: the needle turns as your view would, the player
+    /// never does.</summary>
     private void DrawTurnDial()
     {
-        var footer = VRTabGrid.Footer;
-        if (footer == null)
-        {
-            Hide(ring);
-            Hide(startNeedle);
-            Hide(needle);
-            return;
-        }
-        var strip = footer.rectTransform;
-        strip.GetWorldCorners(corners);
-        // Corners run bottom-left, top-left, top-right, bottom-right.
-        var upEdge = corners[1] - corners[0];
-        float height = upEdge.magnitude;
-        var up = height > 1e-6f ? upEdge / height : strip.up;
-        var side = (corners[3] - corners[0]).normalized;
-        // Half a strip height in from the middle of its right edge, a little toward the viewer.
-        var center =
-            (corners[2] + corners[3]) * 0.5f - side * (height * 0.5f) - strip.forward * 0.004f;
-        var radius = 0.4f * height;
+        var row = SettingPreviews.CellOf(entry);
+        SettingsWindow.RowOuterEdge(row, corners, out var edge, out var side);
+        var up = row.up;
+        float radius = DialShare * SettingsWindow.HeightOf(row);
+        // A little toward the viewer.
+        var center = edge + side * (1.4f * radius) - row.forward * 0.004f;
         for (int i = 0; i < 32; i++)
         {
             var a = i * Mathf.PI * 2f / 32f;
@@ -811,6 +744,5 @@ internal sealed class PreviewStage : MonoBehaviour
         HideVisuals();
         if (fadeUntil >= 0f)
             EndFade();
-        FillFooter();
     }
 }

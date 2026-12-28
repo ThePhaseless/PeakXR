@@ -2,11 +2,10 @@ using System;
 
 namespace PeakXR.Core;
 
-/// <summary>What the VR settings tab shows in 3D while a row is changed or hovered. Every kind also shows the
-/// row's info card; the others add a sample of the effect itself.</summary>
+/// <summary>What the settings show in 3D while a row is changed or hovered: a sample of the effect itself.</summary>
 public enum PreviewKind
 {
-    /// <summary>Info card only.</summary>
+    /// <summary>Nothing: the row's own line says it.</summary>
     Info,
     Vignette,
     Turn,
@@ -24,7 +23,7 @@ public enum PreviewKind
 
 /// <summary>
 /// Maps config entries (section, key) to their preview and to a note when a change does not apply at once,
-/// so the settings tab needs no hooks in the features that own the entries.
+/// so the settings need no hooks in the features that own the entries.
 /// </summary>
 public static class SettingPreviewTable
 {
@@ -93,7 +92,7 @@ public static class SettingPreviewTable
     public static bool VisualOnHover(PreviewKind kind) =>
         kind is not (PreviewKind.Fade or PreviewKind.Haptic or PreviewKind.MenuPlacement);
 
-    /// <summary>Text for the description strip when the entry does not take effect at once; null when it does.</summary>
+    /// <summary>The red line on a row whose entry does not take effect at once; null when it does.</summary>
     public static string ApplyNote(string section, string key) =>
         (section, key) switch
         {
@@ -117,12 +116,6 @@ public sealed class PreviewClock
     public const float HoverDwell = 0.25f;
     public const float FadeOut = 0.25f;
 
-    /// <summary>Average silent reading speed of adults, about 240 words a minute.</summary>
-    public const float WordsPerSecond = 4f;
-
-    /// <summary>Time to notice the card beside the row and move the eyes to it.</summary>
-    public const float FindSeconds = 1f;
-
     float remaining;
     float duration;
     float dwell = -1f;
@@ -143,22 +136,6 @@ public sealed class PreviewClock
     /// <summary>0 at the start, 1 after <paramref name="seconds"/>: eases a sample in instead of popping it.</summary>
     public float RampIn(float seconds) =>
         seconds <= 0f ? 1f : MathF.Min(1f, MathF.Max(0f, Elapsed / seconds));
-
-    /// <summary>How long a card with <paramref name="text"/> stays up so it can be read through, never less than
-    /// a change preview: a 1.8 s change card with a restart note flashed by unread (b52).</summary>
-    public static float ReadSeconds(string text)
-    {
-        int words = 0;
-        bool inWord = false;
-        foreach (char c in text ?? "")
-        {
-            bool letter = !char.IsWhiteSpace(c);
-            if (letter && !inWord)
-                words++;
-            inWord = letter;
-        }
-        return MathF.Max(ChangeSeconds, FindSeconds + words / WordsPerSecond);
-    }
 
     public void Change()
     {
@@ -189,7 +166,7 @@ public sealed class PreviewClock
     }
 
     /// <summary>Advances time; true on the frame a hover has rested long enough to start its preview. A hover waits
-    /// for a change or demo on show to end, so resting on a row never cuts a card being read.</summary>
+    /// for a change or demo on show to end, so resting on a row never cuts one short.</summary>
     public bool Tick(float dt)
     {
         if (remaining > 0f)

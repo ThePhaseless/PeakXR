@@ -9,7 +9,7 @@ This is an early release. Almost all testing so far has been on SteamVR, mostly 
 - Head tracking drives the camera, and your tracked hands are your character's arms. Your character steps under your head as you move around your room.
 - Climb walls, ropes, vines and pitons by gripping them. Grab, eat, throw and use items with your hands. Each action also has a button fallback.
 - Menus and the HUD are panels in the world. The title menu puts you on the beach, and head tracking keeps running on loading screens.
-- In VR, a VR tab in the game's settings menu holds every PeakXR setting.
+- In VR, the game's settings window has VR sections with every PeakXR setting, and a search field.
 - Without a running headset the game plays flat, like the unmodded game.
 - Comfort options: snap or smooth turning, a vignette, fades in place of camera shake, and seated mode. The defaults lean toward comfort.
 - Multiplayer works with unmodded players. They see your head direction and basic reaching. Players who also run PeakXR, in VR or flat, see your full head, hands and fingers.
@@ -63,13 +63,13 @@ The full table, the item and emote wheels, the passport and notes for Index, Viv
 - Only SteamVR has been tested, and only SteamVR is detected by itself. For another OpenXR runtime (Meta Link, Windows Mixed Reality, Virtual Desktop, WiVRn, Monado), set `Mode = OpenXR` in `BepInEx/config/PeakXR.Preloader.cfg`. Those runtimes and their controllers are untested and may not work.
 - OpenXR under Proton is new and may not work on every setup.
 - The on-screen keyboard has no symbol layer.
-- A game update can break a feature. PeakXR turns off only the broken feature and keeps running. The compat list in the VR tab shows which ones are off. In a flat launch, the `[compat]` lines in `BepInEx/LogOutput.log` show it.
+- A game update can break a feature. PeakXR turns off only the broken feature and keeps running. In VR, the report under Help in the settings shows which ones are off. In a flat launch, the `[compat]` lines in `BepInEx/LogOutput.log` show it.
 
 ## Reporting bugs
 
 Open an issue at https://github.com/ThePhaseless/PeakXR/issues.
 
-Save a bug report in the game right after the problem: hold both stick clicks for about 2.5 seconds (you recenter at 1 second, keep holding), or press "Save bug report" under Debug in the VR tab. Each report is a folder in `BepInEx/PeakXR-reports/`. Zip that folder and attach it to the issue with a sentence or two on what you did, what you expected and what happened. If the game crashed, attach `BepInEx/LogOutput.log` as well. Reports stay on your computer until you send them, and player names and Steam IDs are blanked, but check `screenshot.png` for names above other players before you share it.
+Save a bug report in the game right after the problem: hold both stick clicks for about 2.5 seconds (you recenter at 1 second, keep holding), or press "Save bug report" under Help in the settings. Each report is a folder in `BepInEx/PeakXR-reports/`. Zip that folder and attach it to the issue with a sentence or two on what you did, what you expected and what happened. If the game crashed, attach `BepInEx/LogOutput.log` as well. Reports stay on your computer until you send them, and player names and Steam IDs are blanked, but check `screenshot.png` for names above other players before you share it.
 
 More in [docs/debugging.md](https://github.com/ThePhaseless/PeakXR/blob/master/docs/debugging.md).
 

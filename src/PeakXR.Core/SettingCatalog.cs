@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace PeakXR.Core;
 
-/// <summary>Where a setting shows in the VR tab: on its page, under the page's Advanced expander, or only in the
+/// <summary>Where a setting shows: on its page, behind the Advanced button of the page's heading, or only in the
 /// config file (support and self-tests still read and flip it).</summary>
 public enum SettingTier
 {
@@ -13,32 +13,43 @@ public enum SettingTier
     Hidden,
 }
 
-/// <summary>One page of the VR tab. <see cref="Id"/> is the UI's stable page key; <see cref="Hint"/> is the one
-/// sentence the description strip shows while nothing more specific is pointed at.</summary>
+/// <summary>One page of the mod's settings: a small heading with rows under it, inside the section of its category.
+/// <see cref="Id"/> is the UI's stable page key.</summary>
 public sealed class SettingPage
 {
-    internal SettingPage(string id, string title, string parent, string hint)
+    internal SettingPage(
+        string id,
+        string title,
+        string parent,
+        string hint = null,
+        string icon = null
+    )
     {
         Id = id;
         Title = title;
         Parent = parent;
         Hint = hint;
+        Icon = icon;
     }
 
     public string Id { get; }
 
-    /// <summary>Shown on the category's button in the left column or on the page's button above the rows, so it is
-    /// short: a category at most 9 characters, a category's pages 44 together with Advanced (Core-tested).</summary>
+    /// <summary>The heading, and for a category also its entry in the section list, so that one is short: at most 13
+    /// characters (Core-tested).</summary>
     public string Title { get; }
 
     /// <summary>The category a page belongs to, <see cref="SettingCatalog.MainPage"/> for a category; null on the main
     /// page.</summary>
     public string Parent { get; }
 
+    /// <summary>One sentence under the heading that tells the player to do something; null for most.</summary>
     public string Hint { get; }
+
+    /// <summary>Name of the game sprite beside a category in the section list; null on every other page.</summary>
+    public string Icon { get; }
 }
 
-/// <summary>One choice of a stepped row: the caption the dropdown shows and the value it writes.</summary>
+/// <summary>One choice of a stepped row: the caption shown and the value it writes.</summary>
 public readonly struct SettingStep
 {
     public SettingStep(string label, double value)
@@ -53,7 +64,7 @@ public readonly struct SettingStep
     public double Value { get; }
 }
 
-/// <summary>Where one config entry shows in the VR tab, and how its row reads.</summary>
+/// <summary>Where one config entry shows, and how its row reads.</summary>
 public sealed class SettingPlacement
 {
     internal SettingPlacement(
@@ -95,7 +106,7 @@ public sealed class SettingPlacement
 }
 
 /// <summary>
-/// The VR tab's page tree and where every PeakXR setting goes in it, in one table keyed by section and key, so the
+/// The page tree of the mod's settings and where every PeakXR setting goes in it, in one table keyed by section and key, so the
 /// settings can be regrouped in players' words without touching the features that bind them.
 /// </summary>
 public static class SettingCatalog
@@ -115,8 +126,8 @@ public static class SettingCatalog
     public const string ControlsClimbingPage = "PEAKXR_PAGE_CONTROLS_CLIMBING";
     public const string ControlsButtonsPage = "PEAKXR_PAGE_CONTROLS_BUTTONS";
 
-    /// <summary>A category that is itself a leaf: its button opens the settings directly, so it has no page
-    /// buttons.</summary>
+    /// <summary>A category that is itself a leaf: its rows stand under the section's own
+    /// heading.</summary>
     public const string GraphicsPage = "PEAKXR_PAGE_GRAPHICS";
 
     public const string InterfacePage = "PEAKXR_PAGE_INTERFACE";
@@ -162,157 +173,52 @@ public static class SettingCatalog
 
     static readonly SettingPage[] AllPages =
     [
-        new(MainPage, "VR settings", null, "Pick a category to change how VR plays."),
-        new(
-            ComfortPage,
-            "Comfort",
-            MainPage,
-            "Turning, vignette, seated play and what happens when you fall."
-        ),
-        new(
-            ComfortTurningPage,
-            "Turning",
-            ComfortPage,
-            "How you turn, and the dark edge that calms smooth motion."
-        ),
-        new(
-            ComfortSeatedPage,
-            "Seat and height",
-            ComfortPage,
-            "Play sitting down, set the size of the world and recenter your view."
-        ),
-        new(
-            ComfortFallsPage,
-            "Falls",
-            ComfortPage,
-            "What you see and feel when you are knocked out, thrown or shaken."
-        ),
-        new(
-            ComfortFadesPage,
-            "Fades",
-            ComfortPage,
-            "Fades and the view during loading, warps and cutscenes."
-        ),
-        new(ControlsPage, "Controls", MainPage, "Hands, movement, climbing and buttons."),
-        new(
-            ControlsHandsPage,
-            "Hands",
-            ControlsPage,
-            "Your main hand, how grip works and how strongly the controllers vibrate."
-        ),
-        new(
-            ControlsMovingPage,
-            "Moving",
-            ControlsPage,
-            "Walking direction, sprinting, crouching and jumping with your body."
-        ),
-        new(
-            ControlsClimbingPage,
-            "Climbing",
-            ControlsPage,
-            "Grabbing walls, lunging and climbing ropes with your hands."
-        ),
-        new(
-            ControlsButtonsPage,
-            "Buttons",
-            ControlsPage,
-            "Which buttons drop items, ping and talk."
-        ),
-        new(GraphicsPage, "Graphics", MainPage, "Sharpness and frame rate."),
-        new(InterfacePage, "Interface", MainPage, "HUD, menus, hints and hand-held books."),
-        new(
-            InterfaceHudPage,
-            "HUD",
-            InterfacePage,
-            "Where the HUD sits and which bars and status effects it shows."
-        ),
-        new(
-            InterfaceMenusPage,
-            "Menus",
-            InterfacePage,
-            "Where menus float, how big they are and which hand points at them."
-        ),
-        new(
-            InterfaceHintsPage,
-            "Hints",
-            InterfacePage,
-            "Button hints, item names and prompts shown in the world."
-        ),
-        new(
-            InterfaceBooksPage,
-            "Books",
-            InterfacePage,
-            "The passport, guidebook and boarding pass held in your hand."
-        ),
-        new(
-            ItemsPage,
-            "Items",
-            MainPage,
-            "Grabbing, throwing, the belt and what your hands do with items."
-        ),
-        new(
-            ItemsGrabPage,
-            "Grab",
-            ItemsPage,
-            "Picking up, throwing, eating and dropping items with your hands."
-        ),
+        new(MainPage, "VR settings", null),
+        new(ComfortPage, "Comfort", MainPage, icon: "Shield"),
+        new(ComfortTurningPage, "Turning", ComfortPage),
+        new(ComfortSeatedPage, "Seat and height", ComfortPage),
+        new(ComfortFallsPage, "Falls", ComfortPage),
+        new(ComfortFadesPage, "Fades", ComfortPage),
+        new(ControlsPage, "VR controls", MainPage, icon: "Reticle_Grasp"),
+        new(ControlsHandsPage, "Hands", ControlsPage),
+        new(ControlsMovingPage, "Moving", ControlsPage),
+        new(ControlsClimbingPage, "Climbing", ControlsPage),
+        new(ControlsButtonsPage, "Buttons", ControlsPage),
+        new(GraphicsPage, "VR graphics", MainPage, icon: "BiometricIcon"),
+        new(InterfacePage, "Interface", MainPage, icon: "custom"),
+        new(InterfaceHudPage, "HUD", InterfacePage),
+        new(InterfaceMenusPage, "Menus", InterfacePage),
+        new(InterfaceHintsPage, "Hints", InterfacePage),
+        new(InterfaceBooksPage, "Books", InterfacePage),
+        new(ItemsPage, "Items", MainPage, icon: "IC_Weight"),
+        new(ItemsGrabPage, "Grab", ItemsPage),
         new(
             ItemsBeltPage,
             "Belt",
             ItemsPage,
-            "Look down to see your belt move as you set it, and choose how the backpack goes on."
+            hint: "Look down to see your belt move as you set it, and choose how the backpack goes on."
         ),
+        new(ItemsToolsPage, "Tools", ItemsPage),
+        new(ItemsGesturesPage, "Gestures", ItemsPage),
+        new(ItemsFriendsPage, "Friends", ItemsPage),
+        new(BodyPage, "Players", MainPage, icon: "ScoutHiker"),
+        new(BodyYourPage, "Your body", BodyPage),
+        new(BodyPlayersPage, "Players and voice", BodyPage),
+        new(HelpPage, "Help", MainPage, icon: "QuestionMark"),
+        new(GuidePage, "Practice", HelpPage),
         new(
-            ItemsToolsPage,
-            "Tools",
-            ItemsPage,
-            "Binoculars, ropes, scrolls and lights used by hand."
-        ),
-        new(
-            ItemsGesturesPage,
-            "Gestures",
-            ItemsPage,
-            "Hand motions that use items, such as cooking, lighting and healing."
-        ),
-        new(
-            ItemsFriendsPage,
-            "Friends",
-            ItemsPage,
-            "Grabbing, helping and feeding other players with your hands."
-        ),
-        new(BodyPage, "Players", MainPage, "Your body, other players and voice."),
-        new(
-            BodyYourPage,
-            "Your body",
-            BodyPage,
-            "Whether you see your body, the size of your hands and emotes by gesture."
-        ),
-        new(
-            BodyPlayersPage,
-            "Players and voice",
-            BodyPage,
-            "What other players see of you, and voice chat in VR."
-        ),
-        new(HelpPage, "Help", MainPage, "Practice, setup and bug reports."),
-        new(
-            GuidePage,
-            "Practice",
+            SetupPage,
+            "VR setup",
             HelpPage,
-            "Practice each VR move once and watch a short demo of it."
+            hint: "The few settings to choose before you play in VR."
         ),
-        new(SetupPage, "VR setup", HelpPage, "The few settings to choose before you play in VR."),
         new(
             HelpTroubleshootingPage,
             "Problems",
             HelpPage,
-            "Debug mode, bug reports and creative mode for testing."
+            hint: "Debug mode, bug reports and creative mode for testing."
         ),
-        new(
-            CompatPage,
-            "Compat",
-            HelpPage,
-            "Which VR features and runtime parts work on this machine."
-        ),
+        new(CompatPage, "Compat", HelpPage),
     ];
 
     static readonly Dictionary<string, SettingPage> PageById = AllPages.ToDictionary(

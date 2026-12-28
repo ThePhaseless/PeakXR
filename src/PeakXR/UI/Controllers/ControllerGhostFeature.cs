@@ -31,7 +31,7 @@ public sealed class ControllerGhostFeature : Feature
             "UI",
             "ControllerModel",
             true,
-            "At menus: your real controller. With button hints: a see-through one that mirrors your presses. Off hides both."
+            "Shows your real controller at menus and a see-through one at button hints. Off hides both."
         );
         var go = new GameObject("PeakXR_ControllerGhosts");
         Object.DontDestroyOnLoad(go);

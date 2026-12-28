@@ -266,8 +266,8 @@ When SteamVR quits during play, the game keeps running flat.
 
 Every other option is in `BepInEx/config/com.thephaseless.peakxr.cfg`: camera under `[Camera]`, rendering
 under `[Render]`, runtime start-up under `[XR]`, and comfort under `[Comfort]` and `[ComfortEvents]`. In VR
-the VR tab of the game's settings shows them by category (Comfort, Controls, Graphics, Interface, Items,
-Players, Help), with the fine-tuning ones behind each page's Advanced button;
-the first VR launch opens its setup page once. [docs/controls.md](docs/controls.md) lists the
+the game's settings window has them in sections of their own (Comfort, VR controls, VR graphics, Interface,
+Items, Players, Help) under the game's, with a search field and the fine-tuning ones behind Advanced buttons;
+the first VR launch opens the VR setup once. [docs/controls.md](docs/controls.md) lists the
 controls and the settings behind them. To report a bug, see [docs/debugging.md](docs/debugging.md): click
 both sticks in and keep holding them past the recenter, 2.5 s in all, then send the folder it saves.

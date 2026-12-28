@@ -5,13 +5,13 @@ using System.Text;
 
 namespace PeakXR.Core;
 
-/// <summary>How a config entry is shown in the generated VR settings tab.</summary>
+/// <summary>How a config entry is shown among the mod's settings.</summary>
 public enum RowKind
 {
-    /// <summary>bool: Off/On dropdown.</summary>
+    /// <summary>bool: Off/On buttons.</summary>
     Toggle,
 
-    /// <summary>Enum or a list of acceptable values: dropdown.</summary>
+    /// <summary>Enum or a list of acceptable values: buttons or a dropdown.</summary>
     Choice,
 
     /// <summary>Number with an acceptable range: slider.</summary>
@@ -111,34 +111,14 @@ public static class SettingsRows
             words.Add(s.Substring(start));
     }
 
-    /// <summary>
-    /// Left anchor (0..1) of an action button right-aligned in a row's control area of <paramref name="area"/>
-    /// px: as wide as its text plus padding, at least the game's own button width, never wider than the area.
-    /// An anchor rather than a width, so a control area narrowed later shrinks the button with it.
-    /// </summary>
-    public static float ButtonLeftAnchor(float textWidth, float inset, float minWidth, float area)
-    {
-        if (area <= 0f)
-            return 0f;
-        float width = Math.Min(Math.Max(textWidth + inset, minWidth), area);
-        return 1f - width / area;
-    }
-
-    /// <summary>
-    /// Control width of a row narrowed to <paramref name="row"/> px: the game's <paramref name="game"/> width, widened
-    /// to what the control <paramref name="wanted"/> (an action button's caption), at most <paramref name="share"/>
-    /// of the row so the label keeps the rest.
-    /// </summary>
-    public static float ControlWidth(float game, float wanted, float row, float share) =>
-        Math.Min(Math.Max(game, wanted), row * share);
-
-    /// <summary>Slider label: whole numbers for integers and wide ranges, more decimals for narrow ones.</summary>
+    /// <summary>Slider label: whole numbers for integers and wide ranges, more decimals for narrow ones. Between the two a
+    /// whole number stays whole: an angle reads "30", or "22.5".</summary>
     public static string Format(float value, bool integral, float min, float max)
     {
         float span = MathF.Abs(max - min);
         string format =
             integral || span >= 100f ? "0"
-            : span >= 10f ? "0.0"
+            : span >= 10f ? "0.#"
             : "0.00";
         return value.ToString(format, CultureInfo.InvariantCulture);
     }

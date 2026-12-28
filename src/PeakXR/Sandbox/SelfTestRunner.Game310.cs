@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.UI.Settings;
 using PeakXR.VR;
@@ -14,73 +15,79 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>
-    /// vr.176 (#176): every PeakXR slider on the VR tab shows its own format (<c>SliderRow.Expose</c>), not the 3.1.0
-    /// cell's whole number (<c>FloatSettingUI.GetFormattedString</c>, FloatSettingUI.cs:78-89). Read-only.
+    /// vr.176 (#176): every number row of the settings shows its own format: one of the mod what <c>SliderRow.Expose</c>
+    /// says, one of the game what its own cell would write (<c>FloatSettingUI.GetFormattedString</c>). Read-only.
     /// </summary>
     IEnumerator SliderDecimalsCheck()
     {
         yield return OpenVRTab();
         if (!stepOk)
             yield break;
-        var menu = vrTabMenu;
-        if (menu == null)
-        {
-            Fail("no settings window");
-            yield break;
-        }
+        MoreOpen(open: true);
         int fractional = 0,
             checkedRows = 0;
         string example = null;
         var wrong = new List<string>();
-        foreach (var group in VRTab.BuildGroups())
+        try
         {
-            if (!group.Rows.Exists(r => r is SliderRow))
-                continue;
-            SelectWithAdvanced(menu, group.Key);
-            yield return Wait(0.3f);
-            RecordOnly("VRTabGrid.Shown");
-            if (!VRTabGrid.Shown)
+            yield return GoToPage(vrTabMenu, SettingCatalog.DefaultPage);
+            yield return AllBuilt(vrTabMenu);
+            foreach (var item in SettingsWindow.On(vrTabMenu).List.Items)
             {
-                Fail("the VR tab fell back to plain rows (see the [ui.settings] warning)");
-                yield break;
-            }
-            foreach (var row in group.Rows)
-            {
-                if (row is not SliderRow s)
+                if (item.Setting is not Zorro.Settings.FloatSetting setting)
                     continue;
-                float v = s.Value;
-                string expect = s.Expose(v);
-                var cell = SettingPreviews.CellOf(s.Entry);
-                // Fully qualified: Zorro.Settings.DebugUI has a class with the same simple name.
-                var ui =
-                    cell != null
-                        ? cell.GetComponentInChildren<Zorro.Settings.UI.FloatSettingUI>(true)
-                        : null;
-                if (ui == null || ui.inputField == null)
+                if (NumberOf(item) is not { } number)
+                {
+                    wrong.Add($"{item.Id} has no number control");
                     continue;
+                }
                 checkedRows++;
-                string shown = ui.inputField.text;
-                string rowName = s.Entry.Definition.Section + "." + s.Entry.Definition.Key;
+                string shown = Caption(number.Box),
+                    expect = setting is SliderRow row ? row.Expose(row.Value) : GameNumber(setting);
                 if (shown != expect)
-                    wrong.Add($"{rowName} shows '{shown}', expected '{expect}'");
+                    wrong.Add($"{item.Id} shows '{shown}', expected '{expect}'");
                 // A row the game alone would have rounded: without one the step proves nothing.
-                if (expect != v.ToString("0", CultureInfo.InvariantCulture))
+                if (
+                    setting is SliderRow
+                    && expect != setting.Value.ToString("0", CultureInfo.InvariantCulture)
+                )
                 {
                     fractional++;
-                    example ??= $"{rowName} {shown}";
+                    example ??= $"{item.Id} {shown}";
                 }
             }
+        }
+        finally
+        {
+            MoreOpen(open: false);
         }
         if (wrong.Count > 0)
             Fail(
                 F(
-                    $"{wrong.Count} of {checkedRows} sliders show the wrong text: {string.Join("; ", wrong)}"
+                    $"{wrong.Count} of {checkedRows} number rows show the wrong text: {string.Join("; ", wrong)}"
                 )
             );
         else if (fractional == 0)
-            Fail(F($"no slider row with decimals was on show ({checkedRows} sliders checked)"));
+            Fail($"no number row has a fraction to show ({checkedRows} read)");
         else
-            Note(F($"{checkedRows} sliders, {fractional} with decimals, e.g. {example}"));
+            stepNote = $"{checkedRows} number rows show their own text, e.g. {example}";
+    }
+
+    /// <summary>A game setting's number as its own cell writes it, asked of the cell's method.</summary>
+    static string GameNumber(Zorro.Settings.FloatSetting setting)
+    {
+        // Fully qualified: Zorro.Settings.DebugUI has a class with the same simple name.
+        var cell = Instantiate(setting.GetSettingUICell())
+            .GetComponent<Zorro.Settings.UI.FloatSettingUI>();
+        try
+        {
+            cell.Setup(setting, GameHandler.Instance.SettingsHandler);
+            return cell.inputField.text;
+        }
+        finally
+        {
+            Destroy(cell.gameObject);
+        }
     }
 
     /// <summary>

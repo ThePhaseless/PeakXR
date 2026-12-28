@@ -296,10 +296,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.664-belt-sliders</c> (#462), airport: Items / Belt shows Belt size, height and
+    /// <c>vr.664-belt-sliders</c> (#462), airport: Items / Belt lists Belt size, height and
     /// distance with Advanced closed. The real slots follow each slider to its ends (both layouts), as wide as they
     /// catch, on the tracked neck, seen by looking down and never over the menu. With <c>Inventory.SlotGhosts</c> off
-    /// they show while the page does. With the menu closed either hand reaches its side slot and the front one at both
+    /// they show while its rows are in view, and go when they are scrolled away. With the menu closed either hand reaches its side slot and the front one at both
     /// extreme corners, and at the defaults a resting or hanging hand is in no slot. The caller puts the settings back.
     /// </summary>
     IEnumerator BeltSlidersStep()
@@ -308,7 +308,8 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         var belt = BeltEntries(fails);
         BeltStart(belt);
-        yield return OpenVRTab();
+        MoreOpen(open: false);
+        yield return OpenVRTab(SettingCatalog.ItemsBeltPage);
         if (!stepOk)
             yield break;
         yield return HandsAside();
@@ -333,14 +334,8 @@ internal sealed partial class SelfTestRunner
         List<string> notes
     )
     {
-        VRTabGrid.Select(menu, SettingCatalog.MainPage);
-        yield return Wait(FillSeconds);
-        yield return OpenRow(SettingCatalog.ItemsPage);
-        yield return OpenRow(SettingCatalog.ItemsBeltPage);
-        if (VRTab.Nav.Current != SettingCatalog.ItemsBeltPage || VRTab.Nav.AdvancedOpen)
-            fails.Add(
-                $"Items / Belt opened on {VRTab.Nav.Current}, Advanced open {VRTab.Nav.AdvancedOpen}"
-            );
+        if (!SettingsWindow.On(menu).IsLit(SettingCatalog.ItemsPage))
+            fails.Add($"the Belt page opened under {SettingsWindow.On(menu).List.Lit}");
         RowsInOrder(menu, "Items / Belt", belt, false, fails);
         yield return ShotAt("vr-664-page", CentreOf(menu.transform));
         if (belt.Count < BeltKeys.Length)
@@ -387,6 +382,13 @@ internal sealed partial class SelfTestRunner
         SetInventory("SlotGhosts", false);
         yield return Frames(2);
         SlotsDrawn("SlotGhosts off, page on show", fails);
+        yield return GoToPage(menu, SettingCatalog.ComfortPage);
+        if (AnySlotDrawn())
+            fails.Add(
+                "SlotGhosts off: the slots are still drawn with the belt's rows scrolled away"
+            );
+        yield return GoToPage(menu, SettingCatalog.ItemsBeltPage);
+        SlotsDrawn("SlotGhosts off, back at the page", fails);
         ClosePause();
         yield return Frames(2);
         if (AnySlotDrawn())
@@ -459,8 +461,8 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>The title's settings on the VR tab's <paramref name="page"/>, as <c>GuideStage.OpenSetup</c> opens them;
-    /// <see cref="vrTabMenu"/> is the window.</summary>
+    /// <summary>The title's settings at <paramref name="page"/>, or on the first run's setup, as
+    /// <c>GuideStage.OpenSetup</c> opens it; <see cref="vrTabMenu"/> is the menu.</summary>
     IEnumerator OpenTitlePage(string page, bool firstRun)
     {
         // An offline rig's "Failed to connect" modal would cover the page.
@@ -476,22 +478,21 @@ internal sealed partial class SelfTestRunner
             new Zorro.UI.SetActivePageTransistion()
         );
         yield return null;
-        GuideRows.ComfortFirst = false;
-        VRTab.Nav.Open(page);
+        VRTab.Place.View = firstRun ? SettingsView.Setup : SettingsView.All;
         VRTab.SetupFirstRun = firstRun;
         vrTabMenu = settings != null ? settings.SharedSettingsMenu : null;
-        if (!GuideStage.OpenVRTab(vrTabMenu))
+        if (!VRTab.Show(vrTabMenu, page))
         {
-            Fail("VR tab not found on the title settings page");
+            Fail("the title's settings show nothing of PeakXR");
             yield break;
         }
         yield return Wait(1f);
     }
 
     /// <summary>
-    /// <c>vr.665-belt-setup-title</c> (#462): the first-run setup at the title. NEXT leads to the belt's three sliders;
+    /// <c>vr.665-belt-setup-title</c> (#462): the first-run setup at the title. Next leads to the belt's three sliders;
     /// with no character the slots are drawn while they show, follow each slider and the player's turn, and stay under the
-    /// menu. DONE marks the setup done, shows the title's main page and takes the slots away. The caller puts the settings
+    /// menu. Done marks the setup done, shows the title's main page and takes the slots away. The caller puts the settings
     /// back.
     /// </summary>
     IEnumerator BeltSetupTitleStep()
@@ -531,20 +532,17 @@ internal sealed partial class SelfTestRunner
         List<string> notes
     )
     {
-        NavState(menu, SettingCatalog.HelpPage, SettingCatalog.SetupPage, fails);
-        EndIs(menu, SetupNav, "Next", fails);
+        ViewIs(menu, SettingsView.Setup, "Next", fails);
+        if (!VRTab.SetupFilled)
+            fails.Add("the first run's setup is not marked as shown");
         if (AnySlotDrawn())
             fails.Add("slots drawn on the setup's first step");
         yield return ShotAt("vr-665-setup-1", CentreOf(menu.transform));
-        yield return ClickRow(SetupNav);
-        NavState(menu, SettingCatalog.HelpPage, SettingCatalog.SetupPage, fails);
-        EndIs(menu, SetupBeltNav, "Done", fails);
-        // The step has no title of its own: the strip names the belt.
-        var strip = VRTabGrid.Footer;
-        if (strip == null || !strip.text.Contains("Item belt", System.StringComparison.Ordinal))
-            fails.Add(
-                $"the strip on the belt step reads '{(strip != null ? strip.text : null)}', want it to name the item belt"
-            );
+        SettingsWindow.On(menu).ActionButton.onClick.Invoke();
+        yield return Wait(FillSeconds);
+        ViewIs(menu, SettingsView.SetupBelt, "Done", fails);
+        if (done.Value)
+            fails.Add("Next marked the setup done");
         RowsInOrder(menu, "the belt step", belt, true, fails);
         yield return ShotAt("vr-665-setup-belt", CentreOf(menu.transform));
         if (Character.localCharacter != null)
@@ -582,20 +580,19 @@ internal sealed partial class SelfTestRunner
         yield return BeltFollows("turned 30 deg", fails);
         yield return TurnHead(eye, level, hands, 30f, 0f, 0f);
 
-        var row = ShownGuideRow(SetupBeltNav);
-        if (row == null)
+        if (SettingsWindow.On(menu) is not { ActionButton: { } end })
         {
-            fails.Add("no DONE on the belt step");
+            fails.Add("no Done on the belt step");
             yield break;
         }
-        GuideRows.Click(row);
+        end.onClick.Invoke();
         yield return Frames(2);
         if (AnySlotDrawn())
-            fails.Add("the slots are still drawn 2 frames after DONE");
+            fails.Add("the slots are still drawn 2 frames after Done");
         yield return WaitFor(OnTitleMain, 3f);
         if (!OnTitleMain() || !done.Value)
             fails.Add(
-                $"DONE left SetupDone {done.Value}, the title's main page on show {OnTitleMain()}"
+                $"Done left SetupDone {done.Value}, the title's main page on show {OnTitleMain()}"
             );
     }
 

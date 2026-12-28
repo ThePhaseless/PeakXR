@@ -402,7 +402,7 @@ internal sealed class SlotGhosts : MonoBehaviour
     {
         var inv = BodyInventory.Instance;
         var c = Character.localCharacter;
-        // A belt settings page always shows the slots it moves, at the title and with Inventory.SlotGhosts off (#462).
+        // The belt's settings always show the slots it moves, at the title and with Inventory.SlotGhosts off (#462).
         bool show =
             inv.Preview
             || (
@@ -415,7 +415,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         int count = show ? inv.Count : 0;
         menu = UsesRingView.MenuOpen;
         bool cell = show && (c != null ? GameCell(c) : cellRead);
-        // An arm in front fades a slot, but not the slots a belt page is moving: they must stay in sight.
+        // An arm in front fades a slot, but not the slots the belt's settings are moving: they must stay in sight.
         if (show && c != null && !VRTab.BeltOnShow)
             GatherOccluders(c);
         else

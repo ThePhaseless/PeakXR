@@ -1,5 +1,3 @@
-using System.Linq;
-
 namespace PeakXR.Core.Tests;
 
 public class SettingPreviewTests
@@ -88,35 +86,10 @@ public class SettingPreviewTests
     [InlineData("Render", "RenderScale")]
     public void Apply_notes_stay_short(string section, string key)
     {
-        // The description strip holds two lines and the note runs before the description, so it stays short.
+        // One line under the row, before what the setting does.
         var note = SettingPreviewTable.ApplyNote(section, key);
         Assert.NotNull(note);
         Assert.InRange(note.Length, 1, 50);
-    }
-
-    [Fact]
-    public void Read_seconds_give_a_long_card_time_to_be_read()
-    {
-        // 40 words at 4 a second, plus a second to find the card.
-        var text = string.Join(' ', Enumerable.Repeat("word", 40));
-        Assert.Equal(11f, PreviewClock.ReadSeconds(text), 3);
-    }
-
-    [Fact]
-    public void Read_seconds_never_drop_below_a_change_preview()
-    {
-        Assert.Equal(PreviewClock.ChangeSeconds, PreviewClock.ReadSeconds("Short."));
-        Assert.Equal(PreviewClock.ChangeSeconds, PreviewClock.ReadSeconds(null));
-    }
-
-    [Fact]
-    public void Read_seconds_count_words_not_spaces()
-    {
-        Assert.Equal(
-            PreviewClock.ReadSeconds("one two three four five six seven eight nine"),
-            PreviewClock.ReadSeconds("  one two\nthree   four five six seven eight nine "),
-            3
-        );
     }
 
     [Fact]
