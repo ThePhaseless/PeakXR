@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.Interact;
 using Photon.Pun;
 using UnityEngine;
 
@@ -59,6 +60,9 @@ internal sealed class LessonClimbing : LessonStation
 
     /// <summary>The player hung on the rope since the step began, and has not stood on the ground since.</summary>
     private bool fromRope;
+
+    /// <summary>Seconds since the rope was let go.</summary>
+    private float offRope;
 
     /// <summary>Seen without a hold on the piton since the step began.</summary>
     private bool free;
@@ -178,9 +182,11 @@ internal sealed class LessonClimbing : LessonStation
                 Climb(on, on ? data.heldRope.climbingAPI.GetPosition(data.ropePercent).y : 0f);
                 return risen >= RopeRise;
             case "rope-to-rock":
+                offRope = data.isRopeClimbing ? 0f : offRope + dt;
                 if (data.isRopeClimbing)
                     fromRope |= !data.isGrounded;
-                else if (data.isGrounded)
+                // The feet may touch down before the waiting fist takes the rock.
+                else if (data.isGrounded && offRope > PhysicalInteraction.LineWait)
                     fromRope = false;
                 return fromRope && data.isClimbing;
             case "piton":

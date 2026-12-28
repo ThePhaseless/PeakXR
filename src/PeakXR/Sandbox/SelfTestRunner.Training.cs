@@ -122,18 +122,21 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>From the title: Help, the row's own button, the load, the landing. Fails the step when the island does not
     /// open.</summary>
-    IEnumerator EnterIsland(LessonId? lesson)
+    IEnumerator EnterIsland(LessonId? lesson, bool offlinePopup = false)
     {
         yield return HandsAside();
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
         yield return AllBuilt(GuideRows.Menu);
+        titlePage = FindAnyObjectByType<MainMenuMainPage>(FindObjectsInactive.Include);
         if (!PressIslandRow(lesson))
             yield break;
         yield return Until(() => TrainingRun.Running, 2f, "the row did not start the island");
         if (!stepOk)
             yield break;
+        if (offlinePopup)
+            OpenTitlePopup("ShowPlayOfflineModal");
         yield return Until(
             () => TrainingRun.Current == null || TrainingRun.Current.Open,
             IslandOpens,
@@ -146,13 +149,39 @@ internal sealed partial class SelfTestRunner
             Fail("the visit ended before the island opened (see the [ui.guide] lines)");
             yield break;
         }
-        if (ConnectFailedPopup() != null)
+        if (ConnectFailedPopup() != null || (offlinePopup && Zorro.UI.Modal.Modal.IsOpen))
         {
             Fail("the title's connection popup hangs over the island");
             yield break;
         }
         BeginHands();
         yield return Wait(0.5f);
+    }
+
+    MainMenuMainPage titlePage;
+
+    /// <summary>One of the title page's own popups, which use nothing of the page (MainMenuMainPage.cs:362, :384).</summary>
+    void OpenTitlePopup(string method)
+    {
+        if ((object)titlePage == null)
+        {
+            Fail("set-up: the title has no main page to open a popup");
+            return;
+        }
+        GameMember.Method(typeof(MainMenuMainPage), method).Invoke(titlePage, null);
+        if (!Zorro.UI.Modal.Modal.IsOpen)
+            Fail("set-up: no popup from " + method);
+    }
+
+    /// <summary>The notice about a restricted account stays: only the player answers it.</summary>
+    IEnumerator NoticeStays(List<string> fails)
+    {
+        OpenTitlePopup("ShowParentalControlModal");
+        yield return Wait(1f);
+        if (!Zorro.UI.Modal.Modal.IsOpen)
+            fails.Add("the notice about a restricted account is closed on the island");
+        else
+            Zorro.UI.Modal.Modal.CloseModal();
     }
 
     bool PressIslandRow(LessonId? lesson)
@@ -256,7 +285,10 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         NoteOffer();
         WatchLog(true);
-        yield return EnterIsland(null);
+        yield return EnterIsland(null, offlinePopup: true);
+        if (!stepOk)
+            yield break;
+        yield return NoticeStays(fails);
         if (!stepOk)
             yield break;
         float opened = Now;
@@ -540,6 +572,9 @@ internal sealed partial class SelfTestRunner
                     failNote = $"lesson step {id}: {failNote}";
                     yield break;
                 }
+                // One frame longer than the pause after a success, with the hand still on the piton.
+                if (step.Id == "hang" && n == 0)
+                    System.Threading.Thread.Sleep((int)(LessonFlow.ConfirmSeconds * 1000f) + 100);
             }
             if (step.Times > 1 && rest != null)
                 yield return rest(step.Id);
@@ -1334,6 +1369,19 @@ internal sealed partial class SelfTestRunner
                 break;
             case "rope-to-rock":
                 yield return StandAtRope();
+                if (stepOk && time == 1)
+                {
+                    // A miss first: off the rope and on the sand. It takes nothing off the count.
+                    yield return GrabRope(left);
+                    if (stepOk)
+                        yield return PullDown(left, 0.3f, 0.6f);
+                    yield return OffTheCliff();
+                    yield return Wait(1f);
+                    if (stepOk && done())
+                        Fail("a miss changes the count");
+                    if (stepOk)
+                        yield return StandAtRope();
+                }
                 if (stepOk)
                     yield return RopeToRock(time % 2 == 0 ? left : !left, done);
                 break;
@@ -1888,7 +1936,11 @@ internal sealed partial class SelfTestRunner
             3.5f
         );
 
-        yield return PlayLesson(run, DoTeamStep, _ => ReachOutPark());
+        yield return PlayLesson(
+            run,
+            DoTeamStep,
+            id => id == "web" ? LowerToRest(run.Flow.Times) : ReachOutPark()
+        );
         if (!stepOk)
             yield break;
         if (run.Flow.Completed != 5 || !run.Board.TipsShown)
@@ -2055,23 +2107,16 @@ internal sealed partial class SelfTestRunner
                     done
                 );
                 EndGlance();
-                // Hands at the chest before they open: at rest they would free the friend as the web lands.
-                yield return ReachOutPark();
+                // At rest before the web step begins.
+                HandsAtRest(thighs: false);
                 Script(true).Grip = Script(false).Grip = 0f;
                 break;
             case "web":
-                yield return WarpTo(stand);
-                yield return TurnToward(friend.Center, "at the friend");
-                yield return Until(
-                    () =>
-                        friend.refs.afflictions.GetCurrentStatus(
-                            CharacterAfflictions.STATUSTYPE.Web
-                        ) > 0f,
-                    3f,
-                    "no web on the friend"
-                );
+                yield return WebOrLower(friend);
                 if (!stepOk)
                     yield break;
+                yield return WarpTo(stand);
+                yield return TurnToward(friend.Center, "at the friend");
                 LookAtPoint(friend.Center);
                 // The palm stays out: PlayLesson sees that this frees nobody a second time.
                 bool hand = time % 2 == 0 ? left : off;
@@ -2095,6 +2140,77 @@ internal sealed partial class SelfTestRunner
                 if (stepOk)
                     yield return HandsRelease();
                 break;
+        }
+    }
+
+    static bool Webbed(Character friend) =>
+        friend.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Web) > 0f;
+
+    static bool ToldToLower() =>
+        CoachPlate(VRInput.LeftHanded, out var plate) && plate.Text == LessonTable.LowerHand;
+
+    /// <summary>With the hands at rest the web comes, or, where that rest reaches for the friend by itself, the hint to lower
+    /// them; lowered then, the web comes. Never a wait without either.</summary>
+    IEnumerator WebOrLower(Character friend)
+    {
+        yield return Until(
+            () => Webbed(friend) || ToldToLower(),
+            2f,
+            "neither a web nor the hint to lower the hands"
+        );
+        Plugin.Log.LogInfo(
+            $"[selftest] vr.705: at rest, web {Webbed(friend)}, told to lower {ToldToLower()}"
+        );
+        if (stepOk && !Webbed(friend))
+            yield return ReachOutPark();
+        if (stepOk)
+            yield return Until(() => Webbed(friend), 3f, "no web on the friend");
+    }
+
+    /// <summary>After a go at the web: no new one while the palm is still held out, and the hint says to lower it. Then both hands
+    /// rest as a player's do, their arms still out: ahead at the waist, or sitting with them on the thighs.</summary>
+    IEnumerator LowerToRest(int times)
+    {
+        var friend = DummyFriend.Body;
+        if (times < 3)
+        {
+            yield return Until(ToldToLower, 2f, "no hint to lower the hand held out");
+            if (stepOk && Webbed(friend))
+                Fail("a new web on the friend while the palm is held out");
+            if (!stepOk)
+                yield break;
+        }
+        headDrop = 0f;
+        if (times == 3)
+        {
+            yield return ReachOutPark();
+            yield break;
+        }
+        if (times == 2)
+        {
+            stoopFrom = VRInput.HeadPosition.y;
+            headDrop = 0.45f;
+            yield return null;
+        }
+        HandsAtRest(thighs: times == 2);
+        yield return Wait(0.3f);
+    }
+
+    /// <summary>Both hands under the eyes with the palms turned in, a little down: 0.55 m under and 0.35 m ahead, or 0.75 m under on the thighs.</summary>
+    void HandsAtRest(bool thighs)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        foreach (bool left in new[] { true, false })
+        {
+            var inward = left ? right : -right;
+            HoldTurn(left, PalmTurn(left, forward, inward + Vector3.down * 0.3f));
+            SetHand(
+                left,
+                head
+                    + (left ? -right : right) * 0.2f
+                    + forward * (thighs ? 0.3f : 0.35f)
+                    + Vector3.down * (thighs ? 0.75f : 0.55f)
+            );
         }
     }
 

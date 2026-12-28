@@ -212,13 +212,13 @@ internal sealed class TrainingRun : MonoBehaviour
         campBoard?.Destroy();
         island?.Destroy();
         kit?.Destroy();
-        if (stage is Stage.Island or Stage.Leaving)
-            FreshRunData();
         // Last, and guarded: these reach the game's network objects, and the scene may be half torn down.
         try
         {
             station?.Exit();
             island?.DestroyFire();
+            if (stage is Stage.Island or Stage.Leaving)
+                FreshRunData();
         }
         catch (System.Exception e)
         {
@@ -331,14 +331,14 @@ internal sealed class TrainingRun : MonoBehaviour
     {
         if (!Modal.IsOpen)
             return;
-        var title = Modal.Instance.headerParent.GetComponentInChildren<TMP_Text>();
-        if (
-            title == null
-            || (
-                title.text != LocalizedText.GetText("FAILEDTOCONNECT")
-                && title.text != LocalizedText.GetText("PLAYOFFLINE")
-            )
-        )
+        // By the line under the title: the notice about a restricted account has PLAY OFFLINE over it too
+        // (GameHandler.cs:328-345, MainMenuMainPage.cs:386). The last child: the popup before it goes at the frame's end.
+        var header = Modal.Instance.headerParent;
+        var under =
+            header.childCount > 0
+                ? header.GetChild(header.childCount - 1).GetComponentInChildren<TMP_Text>()
+                : null;
+        if (under == null || under.text != LocalizedText.GetText("TRYCONNECTAGAIN"))
             return;
         Modal.CloseModal();
         Plugin.Log.LogInfo("[ui.guide] connection popup closed: the training island is offline");
@@ -643,7 +643,11 @@ internal sealed class TrainingRun : MonoBehaviour
             bool done = station.Done(step, dt);
             Board.Progress(Flow.Progress(done ? 1f : station.Partial));
             if (done)
+            {
                 Flow.Succeed();
+                // Now: a long frame may end the pause before the next look at the phase, and the step would not begin anew.
+                OnPhase();
+            }
             else if (station.Target is { } target)
                 HintPlates.Show(
                     VRInput.LeftHanded ? HintSlot.CoachLeft : HintSlot.CoachRight,

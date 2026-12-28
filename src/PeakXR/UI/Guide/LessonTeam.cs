@@ -37,8 +37,9 @@ internal sealed class LessonTeam : LessonStation
     /// <summary>The player was seen without an emote or not carrying, or the friend in the web.</summary>
     private bool seen;
 
-    /// <summary>Both arms were seen down since the step began.</summary>
-    private bool lowered;
+    /// <summary>A palm is held out to the friend already, so no web comes yet.</summary>
+    private bool stillOut;
+    private string lower;
     private float fedBefore;
     private float carried;
 
@@ -53,6 +54,7 @@ internal sealed class LessonTeam : LessonStation
     internal override void Open()
     {
         pinger = Body.GetComponent<PointPinger>();
+        lower = Loc.Text("PEAKXR_TRAINING_LOWER", LessonTable.LowerHand);
         food = Kind(FoodName);
         foodSpot = Table(Ahead(1.3f, -15f));
         Put(food, foodSpot);
@@ -115,7 +117,7 @@ internal sealed class LessonTeam : LessonStation
     protected override void Enter(string step)
     {
         this.step = step;
-        seen = lowered = false;
+        seen = stillOut = false;
         switch (step)
         {
             case "ping":
@@ -151,10 +153,15 @@ internal sealed class LessonTeam : LessonStation
                 bool webbed =
                     Friend.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Web)
                     > 0f;
-                // A palm still held out from the last time would free them at once.
-                lowered |= !SocialHands.ArmOut(true) && !SocialHands.ArmOut(false);
+                // A palm that reaches for them already, from the last time or at rest, would free them at once.
+                stillOut =
+                    !seen
+                    && !webbed
+                    && (
+                        SocialHands.HeldOutTo(Friend, true) || SocialHands.HeldOutTo(Friend, false)
+                    );
                 // Until it holds: the game refuses any status for a moment after a warp.
-                if (lowered && !seen && !webbed)
+                if (!stillOut && !seen && !webbed)
                     webbed = DummyFriend.Web();
                 seen |= webbed;
                 return seen && !webbed;
@@ -200,6 +207,8 @@ internal sealed class LessonTeam : LessonStation
                     return food != null && held != null && held.itemID == food.itemID
                         ? new LessonTarget(SocialHands.Spot(Friend, chest: false), 0.2f, Hint)
                         : At(Nearest(food), 0.2f);
+                case "web" when stillOut:
+                    return new LessonTarget(Friend.Center, 0.4f, lower);
                 case "web" when seen:
                 case "carry" when !Carrying:
                     return new LessonTarget(Friend.Center, 0.4f, Hint);

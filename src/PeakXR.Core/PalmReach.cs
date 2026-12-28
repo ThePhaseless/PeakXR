@@ -113,6 +113,14 @@ public sealed class PalmReach
         ReachOut.Stretch(shoulder, hand, Arm) >= MinStretch - ReachOut.StretchExit
         && !Hangs(shoulder, hand, palm);
 
+    /// <summary>This open hand would start a reach for a friend <paramref name="offDegrees"/> off (the smallest
+    /// <see cref="FacingDegrees"/> of their parts), were they in trouble. Hands at rest
+    /// (forearms ahead, on the thighs) would not, though their arm is out (<see cref="MayBeBusy"/>).</summary>
+    public static bool WouldStart(Vector3 shoulder, Vector3 hand, Vector3 palm, float offDegrees) =>
+        ReachOut.Stretch(shoulder, hand, Arm) >= MinStretch
+        && !Hangs(shoulder, hand, palm)
+        && offDegrees <= AcquireDegrees;
+
     /// <summary>A closing fist holds the friend. Not in a fall, where it catches the wall; while not caught, not a
     /// gesture's fist. A fist that aims at something else is the caller's to rule out: pointing alone says nothing, an
     /// ordinary Steam Frame grip reads so. The ground flag drops for single steps on a still stand, so the fall is

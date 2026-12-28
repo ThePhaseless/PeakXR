@@ -180,7 +180,7 @@ internal sealed class LessonHands : LessonStation
     private bool OnTable(Item kind)
     {
         foreach (var item in Item.ALL_ITEMS)
-            if (Loose(item) && item.itemID == kind.itemID && !OnSand(item))
+            if (kind != null && Loose(item) && item.itemID == kind.itemID && !OnSand(item))
                 return true;
         return false;
     }
