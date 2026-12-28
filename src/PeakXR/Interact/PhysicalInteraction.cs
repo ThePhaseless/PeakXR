@@ -161,7 +161,18 @@ internal static class PhysicalInteraction
         /// takes the hold it is on when the line is let go (<see cref="RetryClimb"/>).</summary>
         public bool FromLine;
 
+        /// <summary>Where a <see cref="FromLine"/> fist was as the line was let go: in the world, and as tracked.</summary>
+        public Vector3 LineWorld;
+        public Vector3 LineTracked;
+
         public Hand(bool left) => Left = left;
+
+        /// <summary>No closed grip waits for a hold any more.</summary>
+        public void StopWaiting()
+        {
+            FromLine = Catching = false;
+            ClimbRetryUntil = -10f;
+        }
     }
 
     /// <summary>The trigger's and the mouth's last input to the held item's primary, and the primary they made
@@ -498,7 +509,7 @@ internal static class PhysicalInteraction
         hand.Pocketing = pocketing;
         hand.Confirmed = false;
         pickupHand = hand;
-        pickupItem = item;
+        pickupItem = askedItem = item;
         pickupUntil = now + 3f;
         if (pocketing)
             pocketingUntil = now + 3f;
@@ -530,7 +541,9 @@ internal static class PhysicalInteraction
                 hand.ReleaseTaker = null;
                 hand.ReleaseOwnGrip = false;
                 hand.PressTaker = null;
+                hand.StopWaiting();
             }
+            askedItem = null;
             physicalClimb = false;
             Climb.ClimbHands.Forget();
             climbInput = Vector2.zero;
@@ -715,15 +728,35 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>The same item, though a pickup equips a new object for it (CharacterItems.cs:516-534): the ground copy
-    /// <paramref name="a"/> and the held one share their instance data (Item.cs:191, passed through Player.AddItem,
-    /// Item.cs:617). That copy may have none, or on a client its own: each game makes the data in Item.Start
-    /// (Item.cs:458-469), and Peak/ItemOptimizationManager.cs:86-99 switches the script of an item that lies fixed off,
-    /// before its Start too. Then it is the same when it is of the same kind and the copy is gone, which the player's own
-    /// pickup does (Item.cs:590). A same-type item handed over leaves the copy lying there.</summary>
+    /// and the held one share their instance data (Item.cs:191, passed through Player.AddItem, Item.cs:617;
+    /// <see cref="TakeSlotData"/>). A same-type item handed over has its own.</summary>
     private static bool SameInstance(Item a, Item b) =>
-        a == b
-        || (a.data != null && b.data != null && a.data.guid == b.data.guid)
-        || (a.itemID == b.itemID && (a == null || !a.gameObject.activeSelf));
+        a == b || (a.data != null && b.data != null && a.data.guid == b.data.guid);
+
+    /// <summary>The item the last pickup asked the master for, by a grip or by the game's interact.</summary>
+    private static Item askedItem;
+
+    /// <summary>
+    /// The master put the asked item into <paramref name="slotID"/>: its ground copy, which the grip still knows it by, takes the
+    /// data the slot has, so <see cref="SameInstance"/> knows the held one that comes. The copy's own may differ or be missing: each
+    /// game makes it in Item.Start (Item.cs:458-469), and Peak/ItemOptimizationManager.cs:86-99 can switch that script off
+    /// before it starts, so the slot got new data (Player.cs:93-97). Only a copy that is hidden and still there, as it is while
+    /// the master answers (Item.cs:590, :622-623): one denied lies there again, and one another player got is destroyed.
+    /// </summary>
+    private static void TakeSlotData(byte slotID)
+    {
+        var asked = askedItem;
+        askedItem = null;
+        var slot = Character.localCharacter.player.GetItemSlot(slotID);
+        if (
+            asked != null
+            && !asked.gameObject.activeSelf
+            && slot != null
+            && !slot.IsEmpty()
+            && slot.prefab.itemID == asked.itemID
+        )
+            asked.data = slot.data;
+    }
 
     /// <summary>One Info line whenever the held item leaves the hand, naming the likely cause: this mod's release
     /// (drop or throw), a climb, rope, vine or carry putting it away (CharacterClimbing.cs:584), or the game.</summary>
@@ -1521,6 +1554,7 @@ internal static class PhysicalInteraction
         int cues = Affordance.Count;
         hand.Refused = false;
         hand.Armed = ReleaseArming.OnPress();
+        hand.StopWaiting();
         // A fresh close keeps what the hand holds or is about to hold.
         hand.Release.Clear();
         hand.ReleaseItem = null;
@@ -1932,6 +1966,7 @@ internal static class PhysicalInteraction
             )
         )
             return true;
+        askedItem = item;
         // A pack with the back slot full: Item.Interact returns before any RPC (Item.cs:578-581; HasEmptySlot is the
         // back slot for a Backpack, Player.cs:278-281), so no DenyPickupRPC comes and the cue goes here: BackTaken,
         // as the Wear slice says it, not a full belt (#400).
@@ -2183,7 +2218,7 @@ internal static class PhysicalInteraction
             if (pocketing)
                 pocketingUntil = now + 3f;
             pickupHand = hand;
-            pickupItem = target as Item;
+            pickupItem = askedItem = target as Item;
             pickupUntil = now + 3f;
         }
     }
@@ -2235,8 +2270,9 @@ internal static class PhysicalInteraction
     /// success tick or Stowed notice now, not when the item merely left the world locally (Item.cs:589).
     /// <paramref name="cue"/> false: the caller gives its own cue.</summary>
     /// <returns>Whether the hand that asked is the left one; null when no hand's pickup was waiting.</returns>
-    internal static bool? PickupAccepted(bool cue)
+    internal static bool? PickupAccepted(byte slotID, bool cue)
     {
+        TakeSlotData(slotID);
         var hand = pickupHand;
         pickupHand = null;
         pickupItem = null;
@@ -3448,7 +3484,13 @@ internal static class PhysicalInteraction
 
     /// <summary>The same after a rope or vine was let go. The first look past the cooldown decides either way, so the room
     /// only covers slow frames.</summary>
-    private const float LineWait = 0.5f;
+    internal const float LineWait = 0.5f;
+
+    /// <summary>How far (m) a tracked fist moves in that time and still counts as kept on its hold.</summary>
+    private const float LineStill = 0.05f;
+
+    /// <summary>This fist waits on rock beside the line the other hand holds: it takes nothing else.</summary>
+    internal static bool WaitsOnRock(bool left) => (left ? LeftHand : RightHand).FromLine;
 
     /// <summary>On a rope or a vine (a chain is a <c>JungleVine</c> too): the game starts no wall climb from there.</summary>
     private static bool OnLine(Character c) => c.data.isRopeClimbing || c.data.isVineClimbing;
@@ -3511,6 +3553,8 @@ internal static class PhysicalInteraction
         }
         if (hand.FromLine && OnLine(c) && hand.Grip.Held)
         {
+            hand.LineWorld = rig.Hand(hand.Left).position;
+            hand.LineTracked = VRInput.Hand(hand.Left).Position;
             hand.ClimbRetryUntil = now + LineWait;
             return;
         }
@@ -3549,7 +3593,19 @@ internal static class PhysicalInteraction
             || (catching && c.data.currentRagdollControll < TraversalRefusal.ClimbHoldControl)
         )
             return;
-        var hold = ProbeHold(c, rig, t.position, t, cfg, c.data.currentItem);
+        var at = t.position;
+        var hold = ProbeHold(c, rig, at, t, cfg, c.data.currentItem);
+        // The body falls and is pushed off the rock in the game's 0.2 s, and the view and the hand go with it: a fist the
+        // player has kept still is where it was when the line was let go.
+        if (
+            hand.FromLine
+            && hold.Verdict != HoldVerdict.Grab
+            && Vector3.Distance(VRInput.Hand(hand.Left).Position, hand.LineTracked) < LineStill
+        )
+        {
+            at = hand.LineWorld;
+            hold = ProbeHold(c, rig, at, t, cfg, c.data.currentItem);
+        }
         UseProbe(hold);
         if (hold.Verdict != HoldVerdict.Grab)
         {
@@ -3561,14 +3617,14 @@ internal static class PhysicalInteraction
             if (hand.FromLine && probeRefused)
                 DenySlope(hand.Left);
             else if (hand.FromLine)
-                DenyReach(hand.Left, rig, t.position, cfg);
+                DenyReach(hand.Left, rig, at, cfg);
             if (!catching)
                 hand.ClimbRetryUntil = -10f;
             return;
         }
         hand.ClimbRetryUntil = -10f;
         hand.Catching = false;
-        if (StartClimb(c, rig, t.position, cfg))
+        if (StartClimb(c, rig, at, cfg))
         {
             // The hook hand drew its hook from a slot: that grip ends here, not at the release, or the slot's draw
             // (BodyInventory.drawSlot) stays on the hand (#21). Not holding, so the extension never holsters for it.
@@ -3579,7 +3635,7 @@ internal static class PhysicalInteraction
             CatchPulse(hand.Left, hold.Kind, recentFall, cfg);
         }
         else
-            DenyClimb(c, rig, hand.Left, t.position);
+            DenyClimb(c, rig, hand.Left, at);
     }
 
     /// <summary>What a grip at the hand would meet: the one probe behind the chalk ring, the grip and its refusals.</summary>

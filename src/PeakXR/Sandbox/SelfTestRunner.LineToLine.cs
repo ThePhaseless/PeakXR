@@ -259,10 +259,9 @@ internal sealed partial class SelfTestRunner
         return vine;
     }
 
-    /// <summary>How far behind the line vr.42f and vr.43f put their rock (m): in reach, and off the face, which the game holds
-    /// right under a chain and behind a rope.</summary>
-    const float RockBehindRope = 0.45f;
-    const float RockBehindChain = 0.8f;
+    /// <summary>How far behind the line vr.42f and vr.43f put their rock (m): in reach. Under a chain the body is pressed against
+    /// it, and is pushed off as the chain is let go.</summary>
+    const float RockBehindLine = 0.45f;
 
     /// <summary>How far before the rock a fist closes that is to take nothing (m): past the grab reach and its assist
     /// (<c>ClimbRadius</c> and <c>ClimbReachAssist</c>, 0.3 m).</summary>
@@ -275,13 +274,17 @@ internal sealed partial class SelfTestRunner
         MovedAway,
         Opened,
         TooFar,
+
+        /// <summary>The rock under it turns into a slope the game does not climb.</summary>
+        TurnedFlat,
     }
 
     /// <summary>
     /// vr.42f and vr.43f: hanging from a rope, or from a shooter's chain (<paramref name="chain"/>), the free hand closes on
     /// a wall behind it. The game climbs no wall from a line (CharacterClimbing.cs:595-610), so the fist waits: it feels the
     /// rock, and pulled down it moves nothing. The other hand opens: the fist takes the rock, with the catch in that hand.
-    /// A fist moved off the rock, opened again or closed short of it takes nothing. Each with either hand.
+    /// A fist moved off the rock, opened again or closed short of it takes nothing, nor does one whose rock has become too flat,
+    /// which is refused as any such grip is. Each with either hand.
     /// </summary>
     IEnumerator LineToRockStep(bool chain)
     {
@@ -319,10 +322,7 @@ internal sealed partial class SelfTestRunner
             }
         }
         // Its face half its 0.5 m before its middle.
-        var wall = SandboxActions.PlaceWall(
-            line + ahead * ((chain ? RockBehindChain : RockBehindRope) + 0.25f),
-            ahead
-        );
+        var wall = SandboxActions.PlaceWall(line + ahead * (RockBehindLine + 0.25f), ahead);
         if (wall == null)
         {
             Fail("no test wall");
@@ -343,15 +343,19 @@ internal sealed partial class SelfTestRunner
                 RockFist.MovedAway,
                 RockFist.Opened,
                 RockFist.TooFar,
+                RockFist.TurnedFlat,
             }
         )
         foreach (bool hold in new[] { true, false })
         {
+            // Under a chain the eye is 0.2 m from the hand and looks along the slab, past the reach.
+            if (chain && fist == RockFist.TurnedFlat)
+                continue;
             yield return WarpTo(stand);
             yield return TurnToward(stand + ahead, "at the line");
             yield return TakeLine(hold);
             if (stepOk)
-                yield return FromLineToRock(hold, fist, ahead, notes);
+                yield return FromLineToRock(hold, fist, ahead, wall, notes);
             if (!stepOk)
             {
                 failNote = $"{Side(!hold)} fist, {fist}: {failNote}";
@@ -364,6 +368,7 @@ internal sealed partial class SelfTestRunner
                 c.refs.climbing.StopAnyClimbing();
             yield return HandsRelease();
             yield return WaitFor(() => c.data.isGrounded, 3f);
+            wall.SetActive(true);
         }
         stepNote = string.Join("; ", notes);
         yield return LetGoAll(c);
@@ -399,7 +404,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>From the line in the <paramref name="hold"/> hand: the other hand's <paramref name="fist"/>, then the line let
     /// go, and what came of it.</summary>
-    IEnumerator FromLineToRock(bool hold, RockFist fist, Vector3 outward, List<string> notes)
+    IEnumerator FromLineToRock(
+        bool hold,
+        RockFist fist,
+        Vector3 outward,
+        GameObject wall,
+        List<string> notes
+    )
     {
         var c = Character.localCharacter;
         bool free = !hold;
@@ -447,8 +458,27 @@ internal sealed partial class SelfTestRunner
             case RockFist.Opened:
                 yield return GripTo(free, 0f, 0.1f);
                 break;
+            case RockFist.TurnedFlat:
+                // A slab through the same point, 40 degrees off the level: small, for the body hangs right before it.
+                var hand = VRRig.Instance.Hand(free).position + outward * 0.04f;
+                var up =
+                    Vector3.up * Mathf.Cos(40f * Mathf.Deg2Rad)
+                    - outward * Mathf.Sin(40f * Mathf.Deg2Rad);
+                wall.SetActive(false);
+                var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                spawned.Add(slab);
+                slab.name = "PeakXR_TestSlope";
+                slab.layer = LayerMask.NameToLayer("Map");
+                slab.transform.SetPositionAndRotation(
+                    hand - up * 0.05f,
+                    Quaternion.LookRotation(up)
+                );
+                slab.transform.localScale = new Vector3(0.4f, 0.4f, 0.1f);
+                Physics.SyncTransforms();
+                break;
         }
         yield return Wait(0.2f);
+        float cues = CueMark();
         int mark = Interact.PulseTrace.Mark;
         float since = Time.unscaledTime;
         yield return GripTo(hold, 0f, 0.1f);
@@ -481,6 +511,11 @@ internal sealed partial class SelfTestRunner
             )
         )
             Fail(note + "; " + Interact.PhysicalInteraction.LastGripNote);
+        else if (fist == RockFist.TurnedFlat)
+            yield return ExpectCue(free, Core.DenyReason.TooFlat, cues, within: 3f, seen: false);
+        foreach (var o in spawned)
+            if (o != null && o.name == "PeakXR_TestSlope")
+                Destroy(o);
     }
 
     /// <summary>The rock a hand on a rope or chain takes with the other one: under the eye and to its own side, off the

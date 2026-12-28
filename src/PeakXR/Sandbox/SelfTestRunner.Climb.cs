@@ -102,7 +102,7 @@ internal sealed partial class SelfTestRunner
         // A lip within 60 m and a warp onto it; back to spawn after.
         yield return Restoring("vr.420b-ledge-spot", 30f, LedgeSpotStep());
         yield return WarpBack();
-        yield return Restoring("vr.47e-arrive-in-closed-grip", 30f, ArriveInClosedGripStep());
+        yield return Restoring("vr.47e-arrive-in-closed-grip", 75f, ArriveInClosedGripStep());
         yield return Restoring("vr.238-grip-toggle-item", 25f, GripToggleItemStep());
         yield return Restoring(
             "vr.441-grip-toggle-unlatch-no-use",
@@ -2590,7 +2590,7 @@ internal sealed partial class SelfTestRunner
     /// vr.47e: an item that arrives in a hand whose grip is already closed is not the grip's to throw
     /// (<see cref="ReleaseArming"/>). The right hand holds an Apple with its grip closed; a second item is given (the
     /// game equips it, CharacterItems.cs:457) and a fast release follows: the new item stays in hand. Closing the grip
-    /// on it again and the same release throws it.
+    /// on it again and the same release throws it. Then with items of one kind (<see cref="SameKindStep"/>).
     /// </summary>
     IEnumerator ArriveInClosedGripStep()
     {
@@ -2647,7 +2647,88 @@ internal sealed partial class SelfTestRunner
         else if (!thrown)
             Fail("a fresh close and fast release did not throw: " + note);
         else
+        {
             Note(note);
+            yield return SameKindStep(apple, left);
+        }
+    }
+
+    /// <summary>
+    /// The grip on an Apple without data on the ground (as the game leaves one whose script it switched off before its
+    /// start) lets go of that Apple as the hand opens. With another of the kind in its place meanwhile it lets go of nothing: one
+    /// from a pocket, and one handed over after the first was eaten.
+    /// </summary>
+    IEnumerator SameKindStep(Item apple, bool left)
+    {
+        var c = Character.localCharacter;
+        yield return HandsRelease();
+        foreach (var other in new[] { "none", "from a pocket", "handed over" })
+        {
+            SandboxActions.EmptyPlayer(c);
+            yield return Wait(0.5f);
+            if (other == "from a pocket")
+            {
+                SandboxActions.GiveItem(apple, left);
+                yield return Until(() => Holding(apple), 5f, "given Apple not in hand");
+                c.refs.items.EquipSlot(Zorro.Core.Optionable<byte>.None);
+                yield return Until(() => HeldItem() == null, 3f, "the first Apple is not pocketed");
+            }
+            if (!stepOk)
+                yield break;
+            // The game takes no pickup within 0.25 s of an equip (Item.cs:580).
+            yield return Wait(0.5f);
+            HeadFrame(out var head, out var forward, out _);
+            var lies = SpawnTestItem(
+                AppleFragment,
+                VRRig.Instance.Origin.TransformPoint(head + forward * 0.45f + Vector3.down * 0.3f)
+            );
+            if (lies == null)
+                yield break;
+            yield return Wait(0.3f);
+            lies.data = null;
+            yield return MoveTo(left, () => lies != null ? lies.Center() : HandFront(left), 0.4f);
+            yield return GripTo(left, 1f, 0.1f);
+            yield return Until(
+                () => Holding(apple),
+                3f,
+                "the grip does not take the Apple: "
+                    + PeakXR.Interact.PhysicalInteraction.LastGripNote
+            );
+            if (!stepOk)
+                yield break;
+            var grabbed = HeldItem();
+            yield return Wait(0.5f);
+            if (other == "from a pocket")
+                c.refs.items.EquipSlot(Zorro.Core.Optionable<byte>.Some(0));
+            else if (other == "handed over")
+            {
+                SandboxActions.EmptyPlayer(c);
+                yield return Until(() => HeldItem() == null, 2f, "the Apple is not gone");
+                yield return Wait(0.3f);
+                SandboxActions.GiveItem(apple, left);
+            }
+            if (other != "none")
+                yield return Until(
+                    () => HeldItem() != grabbed && Holding(apple),
+                    5f,
+                    $"no other Apple {other}"
+                );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.3f);
+            bool armed = PeakXR.Interact.PhysicalInteraction.GripHolds(left);
+            yield return GripTo(left, 0f, 0.4f);
+            yield return Wait(0.8f);
+            bool kept = Holding(apple);
+            Note($"grip on an Apple, another {other}: armed {armed}, kept {kept}");
+            if (kept != (other != "none"))
+                Fail($"grip on an Apple, another {other}: the open hand keeps it {kept}");
+            if (HeldItem() != null)
+                spawned.Add(HeldItem().gameObject);
+            if (!stepOk)
+                yield break;
+        }
+        SandboxActions.EmptyPlayer(c);
     }
 
     /// <summary>

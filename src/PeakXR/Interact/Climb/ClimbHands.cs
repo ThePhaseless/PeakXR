@@ -351,6 +351,9 @@ internal static class ClimbHands
             && LocalHold.ItemInLeftHand == hand.Left
         )
             return;
+        // Nor a fist that waits on the rock beside the line.
+        if (PhysicalInteraction.WaitsOnRock(hand.Left))
+            return;
         if (hand.Grip.Held && t != null && Near(c, t.position, 2f))
             Anchor(hand);
     }
