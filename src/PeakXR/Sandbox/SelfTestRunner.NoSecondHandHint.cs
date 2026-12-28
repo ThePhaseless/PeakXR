@@ -21,8 +21,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.14g, with <c>UI.ActionHints</c> on (put back after): the free hand 0.20 m from the held item's second grip, and
     /// neither the ring nor slot <see cref="HintSlot.SecondGrip"/> shows while an Apple is eaten at the mouth, a Bandage is
-    /// pressed to the free forearm, an Apple is at its belt slot, a RescueHook is at its slot, or an Apple and a RescueHook
-    /// are in a campfire's cook column. The hook shows both in the plain hold first, so its silence is the place's doing.
+    /// pressed to the free forearm, an Apple is at its belt slot, a RescueHook is at its slot, or an Apple and a ChainShooter
+    /// are in a campfire's cook column. Each launcher shows both in the plain hold first, so its silence is the place's
+    /// doing.
     /// The fire is left as found.
     /// </summary>
     IEnumerator NoSecondHandHintStep()
@@ -102,22 +103,36 @@ internal sealed partial class SelfTestRunner
         yield return AtOwnSlot("RescueHook at its slot", SecondHintFade, fails, notes);
         yield return LowerAndRelease();
 
+        // Over the fire not the hook: the game reads its middle at its claw (Item.mainRenderer, Item.cs:510), 0.9 m ahead of
+        // the fist, out of the column within an arm's reach. This launcher's is near the fist, and it asks for the second
+        // hand the same, shown here away from the fire.
+        var launcher = FindItem(SandboxActions.Items, "ChainShooter");
+        yield return GiveAndHold(launcher);
+        if (!stepOk)
+            yield break;
+        yield return PlainHoldShowsHint(fails, notes);
+        yield return LowerAndRelease();
+
         var fireBase = ItemGestures.FireBase(fire);
         yield return ApproachFire(fireBase);
-        foreach (var prefab in new[] { apple, hook })
+        foreach (var prefab in new[] { apple, launcher })
         {
             yield return GiveAndHold(prefab);
             if (!stepOk)
                 yield break;
-            // The hand itself goes where the item's middle comes into the column. CarryToward gives up on the hook: its
-            // middle is its claw's (Item.mainRenderer, Item.cs:510), 0.9 m ahead of the fist and past MaxCarryLead.
+            bool itemLeft = LocalHold.ItemInLeftHand;
+            // One turn all the way: SetHand aims a moving hand away from the head, and that swings the item off the path
+            // measured here.
+            HeadFrame(out _, out var ahead, out _);
+            HoldTurn(itemLeft, HandLook(ahead, Vector3.up));
             yield return Wait(EquipWeldSettle);
             var middle = HeldItem().Center();
             var hand =
-                VRRig.Instance.Hand(LocalHold.ItemInLeftHand).position
+                VRRig.Instance.Hand(itemLeft).position
                 + HeatZone.Nearest(middle.N(), fireBase.N(), 0.3f, 0.85f, 0.85f).U()
                 - middle;
             yield return StoopOver(hand, 0.6f);
+            nextFireTrace = 0f;
             yield return NoHintWhile(
                 prefab.name + " in the cook column",
                 left =>
@@ -126,11 +141,13 @@ internal sealed partial class SelfTestRunner
                     HoldInReach(left);
                 },
                 () => FireGestures.InCookColumn(HeldItem().Center()),
-                prefab == hook ? SecondHintFade : 0f,
+                prefab == launcher ? SecondHintFade : 0f,
                 true,
                 fails,
-                notes
+                notes,
+                () => FireTrace("vr.14g", HeldItem().Center(), fireBase, itemLeft)
             );
+            FreeTurn(itemLeft);
             yield return LowerAndRelease();
         }
         Conclude(fails, notes);
@@ -164,7 +181,7 @@ internal sealed partial class SelfTestRunner
         return spot + rig.Head.right * (left ? 0.2f : -0.2f);
     }
 
-    /// <summary>The control: the hook in the plain hold asks for the free hand beside its grip.</summary>
+    /// <summary>The control: the launcher in the plain hold asks for the free hand beside its grip.</summary>
     IEnumerator PlainHoldShowsHint(List<string> fails, List<string> notes)
     {
         bool left = LocalHold.ItemInLeftHand;
@@ -177,7 +194,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         string text = SecondGripText();
         bool ring = AffordanceRuntime.GripRingDrawn(!left, out _, out _);
-        notes.Add($"RescueHook in the plain hold: ring {ring}, plate '{text ?? "none"}'");
+        notes.Add($"{item.name} in the plain hold: ring {ring}, plate '{text ?? "none"}'");
         if (!ring || text == null)
             fails.Add("setup did not hold: " + notes[^1]);
     }
@@ -220,7 +237,8 @@ internal sealed partial class SelfTestRunner
         float settle,
         bool placeFree,
         List<string> fails,
-        List<string> notes
+        List<string> notes,
+        Func<string> where = null
     )
     {
         bool left = LocalHold.ItemInLeftHand;
@@ -233,7 +251,8 @@ internal sealed partial class SelfTestRunner
         float since = float.NaN;
         float nearest = float.PositiveInfinity;
         int judged = 0;
-        string shown = null;
+        string shown = null,
+            spotted = null;
         for (float end = Now + 6f; Now < end && !(Now - since > settle + 0.6f); )
         {
             carry(left);
@@ -246,6 +265,7 @@ internal sealed partial class SelfTestRunner
             // Eaten or used up: what was judged stands.
             if (item == null || HeldItem() != item)
                 break;
+            spotted = where?.Invoke();
             if (!there())
                 since = float.NaN;
             else if (float.IsNaN(since))
@@ -270,6 +290,8 @@ internal sealed partial class SelfTestRunner
         string line = F(
             $"{what}: {judged} frames there, free hand {nearest:0.00} m from the second grip, shown {shown ?? "nothing"}"
         );
+        if (spotted != null)
+            line += "; " + spotted;
         Plugin.Log.LogInfo("[selftest] vr.14g " + line);
         notes.Add(line);
         if (shown != null)

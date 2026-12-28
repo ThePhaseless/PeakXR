@@ -2470,28 +2470,32 @@ internal sealed partial class SelfTestRunner
         if (FeedOver)
             yield break;
         item = HeldItem();
-        yield return MoveTrack(left, LowAhead(left), 0.3f);
         var held = new FeedWatch(host, item, left);
-        bool offeredFirst = false;
+        float offeredAt = float.PositiveInfinity,
+            castStart = float.PositiveInfinity;
+        void Watch()
+        {
+            held.Sample();
+            if (held.PlateNow)
+                offeredAt = Mathf.Min(offeredAt, Now);
+            if (held.Cast)
+                castStart = Mathf.Min(castStart, Now);
+        }
+        // Watched from the way there on: low ahead of A the food is already held out to someone on the ground, and the
+        // 0.5 s hold can run out while HoldBefore still waits for the hand to settle.
+        yield return Sampled(MoveTrack(left, LowAhead(left), 0.3f), Watch);
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
-        yield return HoldBefore(
-            left,
-            item,
-            Mouth,
-            0.3f,
-            () =>
-            {
-                held.Sample();
-                offeredFirst |= held.PlateNow && !held.Cast;
-                return held.Fed || Now >= end;
-            },
-            look: Mouth
+        yield return Sampled(
+            HoldBefore(left, item, Mouth, 0.3f, () => held.Fed || Now >= end, look: Mouth),
+            Watch
         );
-        note += $"held down: {held.Note()}; {feedPoseNote ?? "never in place"}; {mpFrontNote}.";
+        note += F(
+            $"held down: plate {castStart - offeredAt:0.00} s before the use, {held.Note()}; {feedPoseNote ?? "never in place"}; {mpFrontNote}."
+        );
         if (!LyingFed(held, "food held down to the lying friend", note))
             yield break;
         // No trigger here: a plate before the cast is the offer's.
-        if (!offeredFirst || held.PlateOff > 0.1f)
+        if (!(offeredAt < castStart) || held.PlateOff > 0.1f)
         {
             Fail("food held down to the lying friend must show the plate before the use: " + note);
             yield break;

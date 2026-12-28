@@ -185,7 +185,7 @@ internal sealed class HeldHints
         bool left = LocalHold.ItemInLeftHand;
         var next = new HeldPrompt
         {
-            Main = Words(gui.itemPromptMain),
+            Main = Words(gui.itemPromptMain) ?? WaitingForAim(gui),
             Secondary = Words(gui.itemPromptSecondary),
             Scroll = Words(gui.itemPromptScroll),
             Drop = Words(gui.itemPromptDrop),
@@ -213,6 +213,17 @@ internal sealed class HeldHints
             == (b.Main, b.Secondary, b.Scroll, b.Drop, b.Throw, b.DropKey)
         && (a.Route, a.Use, a.Hold, a.CanUse, a.ItemInLeft, a.ReleaseToDrop)
             == (b.Route, b.Use, b.Hold, b.CanUse, b.ItemInLeft, b.ReleaseToDrop);
+
+    /// <summary>The main action of a launcher or a thing to build while its aim meets nothing it can use: the game takes the
+    /// prompt away for that moment (Item.CanUsePrimary, A/GUIManager.cs:1205; A/RescueHook.cs:113-114, range 5 to 40 m), and
+    /// a rescue hook taken with a level hand said nothing at all. What it does and how stays true, and a pull there is
+    /// refused with the reason. The game still writes the words into the hidden text (A/GUIManager.cs:1202).</summary>
+    private string WaitingForAim(GUIManager gui) =>
+        ItemGestures.UseOf(item) is UseGesture.Aim or UseGesture.Build
+        && item.UIData.hasMainInteract
+        && !UseDenial.UsedUp(item)
+            ? gui.itemPromptMain.text
+            : null;
 
     /// <summary>What the game says there now, or null while it shows nothing.</summary>
     private static string Words(TMP_Text text) =>
