@@ -51,14 +51,14 @@ public class NumberScaleTests
     [InlineData("slot size", 0.02)]
     [InlineData("whole number", 2)]
     public void Big_IsARoundNumberNearATenthOfTheRange(string name, double expected) =>
-        Assert.Equal((decimal)expected, Scale(name).Big);
+        Assert.Equal(expected, (double)Scale(name).Big);
 
     [Theory]
     [InlineData("field of view", 1)]
     [InlineData("turn angle", 0.1)]
     [InlineData("vignette", 0.01)]
     public void Small_IsTheFinestStepTheTextShows(string name, double expected) =>
-        Assert.Equal((decimal)expected, Scale(name).Small);
+        Assert.Equal(expected, (double)Scale(name).Small);
 
     [Theory]
     [InlineData("field of view", 75f, "75")]
