@@ -1282,21 +1282,21 @@ internal sealed partial class SelfTestRunner
         yield return PartsInEyes(element != null ? element.name : "nothing", parts);
     }
 
-    /// <summary><see cref="PartsInEyes"/> for the refusal ring at the <paramref name="left"/> hand with its dark rim, the
-    /// glyph left in: a cue shows its ring at full for <see cref="DenyFade.Hold"/>, so call it right after the refusal.</summary>
-    IEnumerator RingInEyes(bool left)
+    /// <summary><see cref="PartsInEyes"/> for the refusal plate at the <paramref name="left"/> hand, as one: a cue shows at
+    /// full for <see cref="DenyFade.Hold"/>, so call it right after the refusal.</summary>
+    IEnumerator PlateInEyes(bool left)
     {
-        if (!AffordanceRuntime.DeniedRing(left, out var centre, out float radius))
+        if (!AffordanceRuntime.DeniedPlate(left, out var centre, out float half))
         {
-            RecordOnly("cue ring not read in the eyes: no ring posed");
+            RecordOnly("refusal plate not read in the eyes: no plate posed");
             yield break;
         }
+        // A plate is at least as wide as it is tall, so this square lies on it.
         var head = VRRig.Instance.Head;
-        // Past the rim's outer edge.
-        var across = head.right * (radius * 1.2f);
-        var up = head.up * (radius * 1.2f);
-        var ring = new EyePart(
-            "ring",
+        var across = head.right * half;
+        var up = head.up * half;
+        var plate = new EyePart(
+            "plate",
             1f,
             new List<Vector3>
             {
@@ -1305,11 +1305,11 @@ internal sealed partial class SelfTestRunner
                 centre - across + up,
                 centre + across - up,
             },
-            on => AffordanceRuntime.HideRing(left, !on)
+            on => AffordanceRuntime.HidePlate(left, !on)
         );
-        yield return PartsInEyes("cue", new List<EyePart> { ring }, cue: true);
-        if (!AffordanceRuntime.DeniedRing(left, out _, out _))
-            RecordOnly("the cue faded during its ring's reads");
+        yield return PartsInEyes("cue", new List<EyePart> { plate }, cue: true);
+        if (!AffordanceRuntime.DeniedPlate(left, out _, out _))
+            RecordOnly("the cue faded during its plate's reads");
     }
 
     /// <summary>The box round <paramref name="points"/> (world) in <paramref name="read"/>'s <paramref name="eye"/>,
@@ -1426,7 +1426,7 @@ internal sealed partial class SelfTestRunner
     /// first eye pass, with the second eye's target still holding an older frame. A frame under a fade is skipped: its
     /// blink would read as a change in whatever two reads compare (a red on #5 was one), and
     /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>. So is a frame with a
-    /// refusal or notice cue drawn (<see cref="AffordanceRuntime.CueDrawn"/>): it fades in 1.62 s of real time, and the
+    /// refusal or notice cue drawn (<see cref="AffordanceRuntime.CueDrawn"/>): it fades within <see cref="DenyFade.Duration"/> of real time, and the
     /// one-time GPU pacing notice landing between two of vr.611's reads blamed the effect it toggled (#320);
     /// <paramref name="cues"/> reads it all the same, for a step that looks for the cue itself. With
     /// <paramref name="faded"/> only a frame under the full fade is read: the fade's own dark proof (#216), at the

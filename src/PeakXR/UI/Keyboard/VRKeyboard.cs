@@ -1,5 +1,5 @@
 using System;
-using Peak.UI.SettingsMenu;
+using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
@@ -50,23 +50,26 @@ internal sealed class VRKeyboard : MonoBehaviour
     private const float Unit = 70f;
     private const float Gap = 6f;
 
-    /// <summary>Corner radius of the game's settings boxes (their ProceduralImage <c>UniformModifier</c>), canvas px.</summary>
-    private const float GameBoxCorner = 10f;
-    private const float Pad = 24f;
-    private const float HeaderHeight = 96f;
+    /// <summary>Window plate around the keys and the heading, the same on all four sides; clears the plate's cut
+    /// corners.</summary>
+    private const float Pad = 30f;
+    private const float HeaderHeight = 40f;
+    private const float HeaderGap = 14f;
+    private const float IconSize = 24f;
+    private const float IconGap = 6f;
+
+    // The game's own icons, both loaded with the title scene.
+    private const string DoneSprite = "Check";
+    private const string CancelSprite = "PipX";
     private const float FlashSeconds = 0.12f;
     private const int SortingOrder = DrawOrder.Keyboard;
 
     /// <summary>Degrees the keyboard leans back past square to the eye, so it lies like a desk.</summary>
     internal const float DeskTilt = 30f;
 
-    // The game's settings palette (SettingsColors): navy keys with cream labels, darker navy for the special keys,
-    // and a pressed or shift-on key inverted to cream with a navy label, as the game draws a selected row.
-    private static readonly Color KeyColor = Opaque(SettingsColors.BoxColor);
-    private static readonly Color SpecialColor = Opaque(SettingsColors.BoxColor * 0.75f);
-    private static readonly Color DoneColor = new(0.17f, 0.4f, 0.26f, 1f);
-    private static readonly Color ShiftOnColor = SettingsColors.TextDefaultColor;
-    private static readonly Color PressedColor = SettingsColors.TextDefaultColor;
+    // A pressed or shift-on key: cream with navy letters.
+    private static readonly Color ShiftOnColor = LookKit.Cream;
+    private static readonly Color PressedColor = LookKit.Cream;
 
     private static VRKeyboard instance;
 
@@ -83,12 +86,18 @@ internal sealed class VRKeyboard : MonoBehaviour
 
     private Canvas canvas;
     private RectTransform canvasRect;
+    private CutPlate plate;
     private TextMeshProUGUI title;
     private TextMeshProUGUI preview;
     private KeyDef[] keys;
     private Rect[] keyBounds;
-    private Image[] keyImages;
+    private CutPlate[] keyPlates;
+    private LookButton[] keyButtons;
     private TextMeshProUGUI[] keyLabels;
+
+    /// <summary>What turns navy on each key while its plate is light: the label and, if it has one, the icon.</summary>
+    private Graphic[][] keyMarks;
+    private readonly List<(LookIcon Icon, TextMeshProUGUI Label)> icons = [];
     private TMP_FontAsset font;
     private Color[] keyColors;
 
@@ -141,6 +150,13 @@ internal sealed class VRKeyboard : MonoBehaviour
     /// <summary>The keyboard is showing (a field or a dialog).</summary>
     internal static bool IsOpen => instance != null && instance.open;
 
+    /// <summary>The window plate behind the keys, which covers the whole canvas; for the self-test.</summary>
+    internal static RectTransform Plate => instance != null ? instance.plate.rectTransform : null;
+
+    /// <summary>Enter and Cancel both show their icon; for the self-test.</summary>
+    internal static bool IconsReady =>
+        instance != null && instance.icons.TrueForAll(i => i.Icon.HasSprite);
+
     /// <summary>World centre of the first key that types <paramref name="c"/> (unshifted) or, with
     /// <paramref name="c"/> '\0', of the <paramref name="kind"/> key; for the self-test's poke.</summary>
     internal static bool TryKey(char c, KeyKind kind, out Vector3 world)
@@ -153,7 +169,7 @@ internal sealed class VRKeyboard : MonoBehaviour
             var k = instance.keys[i];
             if (c != '\0' ? k.Kind == KeyKind.Character && k.Lower == c : k.Kind == kind)
             {
-                world = instance.keyImages[i].transform.position;
+                world = instance.keyPlates[i].transform.position;
                 return true;
             }
         }
@@ -177,17 +193,9 @@ internal sealed class VRKeyboard : MonoBehaviour
     private void Build()
     {
         var def = KeyboardLayout.Rows;
-        float widest = 0f;
-        foreach (var row in def)
-        {
-            float w = 0f;
-            foreach (var k in row)
-                w += k.Width;
-            widest = Mathf.Max(widest, w);
-        }
         var size = new Vector2(
-            widest * Unit + Pad * 2f,
-            def.Length * Unit + HeaderHeight + Pad * 2f
+            KeyboardLayout.Width * Unit - Gap + Pad * 2f,
+            def.Length * Unit - Gap + HeaderHeight + HeaderGap + Pad * 2f
         );
 
         var go = new GameObject(
@@ -208,96 +216,66 @@ internal sealed class VRKeyboard : MonoBehaviour
         scaler.referenceResolution = size;
         canvasRect = (RectTransform)go.transform;
 
-        // Invisible: the keys float on their own, but a ray between two keys still lands on the keyboard
-        // instead of clicking the menu behind it and dropping the input focus. Its mesh stays batched (no
-        // transparent culling) so GraphicRaycaster still sees it (depth != -1).
-        var background = Panel(canvasRect, "Background", Vector2.zero, size, Color.clear);
-        background.canvasRenderer.cullTransparentMesh = false;
-        title = Label(
-            canvasRect,
-            "Title",
-            26,
-            TextAlignmentOptions.TopLeft,
-            new Color(1f, 1f, 1f, 0.6f)
-        );
-        Place(
-            title.rectTransform,
-            new Vector2(0f, size.y * 0.5f - Pad - 18f),
-            new Vector2(size.x - Pad * 2f, 36f)
-        );
-        preview = Label(canvasRect, "Preview", 34, TextAlignmentOptions.Left, Color.white);
-        Place(
-            preview.rectTransform,
-            new Vector2(0f, size.y * 0.5f - Pad - 62f),
-            new Vector2(size.x - Pad * 2f, 48f)
-        );
-        // The input line itself: a thin rule under the typed text, so even an empty field shows where text goes.
-        var rule = Panel(
-            canvasRect,
-            "InputLine",
-            new Vector2(0f, size.y * 0.5f - Pad - 88f),
-            new Vector2(size.x - Pad * 2f, 3f),
-            new Color(1f, 1f, 1f, 0.5f)
-        );
-        rule.raycastTarget = false;
+        // Takes the laser over the whole canvas: a ray between two keys or in the margin lands on the keyboard instead
+        // of clicking the menu behind it and dropping the input focus. First under the canvas, so every key is in front.
+        plate = LookKit.Plate(canvasRect, "Window", LookKit.Window, "keyboard");
+        plate.raycastTarget = true;
+        UIBuild.Stretch(plate.rectTransform);
 
+        // Heading left, typed text right, half of the line each.
+        var half = new Vector2((size.x - Pad * 2f - HeaderGap) * 0.5f, HeaderHeight);
+        var side = new Vector2(
+            (half.x + HeaderGap) * 0.5f,
+            size.y * 0.5f - Pad - HeaderHeight * 0.5f
+        );
+        title = LookKit.Text(
+            plate.transform,
+            "Title",
+            null,
+            26f,
+            LookKit.Soft,
+            TextAlignmentOptions.Left
+        );
+        title.overflowMode = TextOverflowModes.Ellipsis;
+        Place(title.rectTransform, new Vector2(-side.x, side.y), half);
+        // Text longer than its half runs out to the left and is cut there, so the caret always shows.
+        var line = new GameObject("InputLine", typeof(RectTransform), typeof(RectMask2D));
+        line.transform.SetParent(plate.transform, false);
+        Place((RectTransform)line.transform, side, half);
+        preview = LookKit.Text(
+            line.transform,
+            "Preview",
+            null,
+            32f,
+            LookKit.Cream,
+            TextAlignmentOptions.Right
+        );
+        UIBuild.Stretch(preview.rectTransform);
+
+        // Both names wanted before the first icon searches for its own.
+        GameSprites.Want(CancelSprite, DoneSprite);
         var count = 0;
         foreach (var row in def)
             count += row.Length;
         keys = new KeyDef[count];
         keyBounds = new Rect[count];
-        keyImages = new Image[count];
+        keyPlates = new CutPlate[count];
+        keyButtons = new LookButton[count];
         keyLabels = new TextMeshProUGUI[count];
+        keyMarks = new Graphic[count][];
         keyColors = new Color[count];
 
         int index = 0;
-        float top = size.y * 0.5f - Pad - HeaderHeight;
+        float top = size.y * 0.5f - Pad - HeaderHeight - HeaderGap;
         for (int r = 0; r < def.Length; r++)
         {
-            float rowWidth = 0f;
-            foreach (var k in def[r])
-                rowWidth += k.Width;
-            float x = -rowWidth * Unit * 0.5f;
-            float y = top - Unit * (r + 0.5f);
+            float x = Pad - size.x * 0.5f;
+            float y = top - Unit * r - (Unit - Gap) * 0.5f;
             foreach (var key in def[r])
             {
                 var w = key.Width * Unit;
-                var center = new Vector2(x + w * 0.5f, y);
                 var keySize = new Vector2(w - Gap, Unit - Gap);
-                int i = index++;
-                keys[i] = key;
-                keyBounds[i] = new Rect(center - keySize * 0.5f, keySize);
-                keyColors[i] =
-                    key.Kind == KeyKind.Character || key.Kind == KeyKind.Space ? KeyColor
-                    : key.Kind == KeyKind.Done ? DoneColor
-                    : SpecialColor;
-
-                var image = Panel(canvasRect, "Key", center, keySize, keyColors[i]);
-                // Rounded like the game's settings boxes (ProceduralImage radius 10), not a hard square.
-                image.sprite = BackplateView.PlateSprite();
-                image.type = Image.Type.Sliced;
-                image.pixelsPerUnitMultiplier = MenuBackplate.CornerPixels / GameBoxCorner;
-                var button = image.gameObject.AddComponent<Button>();
-                button.targetGraphic = image;
-                // No navigation, so pressing a key never moves the EventSystem selection off the input field.
-                button.navigation = new Navigation { mode = Navigation.Mode.None };
-                var colors = button.colors;
-                colors.highlightedColor = new Color(1.25f, 1.25f, 1.25f, 1f);
-                colors.pressedColor = new Color(1.6f, 1.6f, 1.8f, 1f);
-                button.colors = colors;
-                button.onClick.AddListener(() => Press(i, LaserPointer.PressLeft));
-
-                var label = Label(
-                    image.rectTransform,
-                    "Label",
-                    30,
-                    TextAlignmentOptions.Center,
-                    SettingsColors.TextDefaultColor
-                );
-                label.raycastTarget = false;
-                Place(label.rectTransform, Vector2.zero, keySize);
-                keyImages[i] = image;
-                keyLabels[i] = label;
+                AddKey(index++, key, new Vector2(x + keySize.x * 0.5f, y), keySize);
                 x += w;
             }
         }
@@ -308,6 +286,65 @@ internal sealed class VRKeyboard : MonoBehaviour
         go.SetActive(false);
         WorldCanvases.Track(canvas);
         MenuPoke.OwnPoke(canvas);
+    }
+
+    private void AddKey(int i, KeyDef key, Vector2 center, Vector2 size)
+    {
+        keys[i] = key;
+        keyBounds[i] = new Rect(center - size * 0.5f, size);
+        keyColors[i] = key.Kind == KeyKind.Done ? LookKit.Go : LookKit.Key;
+
+        var face = LookKit.Plate(plate.transform, "Key", keyColors[i], key.Label(false));
+        face.raycastTarget = true;
+        Place(face.rectTransform, center, size);
+        var button = face.gameObject.AddComponent<LookButton>();
+        // No navigation, so pressing a key never moves the EventSystem selection off the input field.
+        button.navigation = new Navigation { mode = Navigation.Mode.None };
+        button.onClick.AddListener(() => Press(i, LaserPointer.PressLeft));
+
+        var label = LookKit.Text(
+            face.transform,
+            "Label",
+            null,
+            key.Kind == KeyKind.Character ? 30f : 26f,
+            LookKit.Cream,
+            TextAlignmentOptions.Center
+        );
+        Place(label.rectTransform, Vector2.zero, size);
+        keyPlates[i] = face;
+        keyButtons[i] = button;
+        keyLabels[i] = label;
+
+        var sprite =
+            key.Kind == KeyKind.Done ? DoneSprite
+            : key.Kind == KeyKind.Cancel ? CancelSprite
+            : null;
+        if (sprite == null)
+        {
+            keyMarks[i] = [label];
+            return;
+        }
+        var icon = LookKit.Icon(face.transform, sprite, null, LookKit.Cream, null);
+        Place(icon.rectTransform, Vector2.zero, new Vector2(IconSize, IconSize));
+        icons.Add((icon, label));
+        keyMarks[i] = [label, icon.Image];
+    }
+
+    /// <summary>Icon and caption side by side in the middle of the key, or the caption alone there while the game has
+    /// not loaded the sprite: the keyboard is built before the first scene.</summary>
+    private void PlaceIcons()
+    {
+        foreach (var (icon, label) in icons)
+        {
+            icon.rectTransform.anchoredPosition = new Vector2(
+                -(IconGap + label.preferredWidth) * 0.5f,
+                0f
+            );
+            label.rectTransform.anchoredPosition = new Vector2(
+                icon.HasSprite ? (IconSize + IconGap) * 0.5f : 0f,
+                0f
+            );
+        }
     }
 
     /// <summary>
@@ -328,48 +365,6 @@ internal sealed class VRKeyboard : MonoBehaviour
         preview.font = game;
         foreach (var label in keyLabels)
             label.font = game;
-        // Heading and typed text sit on nothing: an outline keeps them readable against the world.
-        TextHalo.Apply(title);
-        TextHalo.Apply(preview);
-    }
-
-    private static Image Panel(
-        RectTransform parent,
-        string name,
-        Vector2 center,
-        Vector2 size,
-        Color color
-    )
-    {
-        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
-        var rect = (RectTransform)go.transform;
-        rect.SetParent(parent, false);
-        Place(rect, center, size);
-        var image = go.GetComponent<Image>();
-        image.color = color;
-        return image;
-    }
-
-    private static TextMeshProUGUI Label(
-        RectTransform parent,
-        string name,
-        float fontSize,
-        TextAlignmentOptions alignment,
-        Color color
-    )
-    {
-        var go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        var text = go.AddComponent<TextMeshProUGUI>();
-        text.fontSize = fontSize;
-        text.alignment = alignment;
-        text.color = color;
-        // Typed text is shown as typed: a '<' is not a tag.
-        text.richText = false;
-        text.textWrappingMode = TextWrappingModes.NoWrap;
-        text.overflowMode = TextOverflowModes.Overflow;
-        text.raycastTarget = false;
-        return text;
     }
 
     private static void Place(RectTransform rect, Vector2 center, Vector2 size)
@@ -476,6 +471,7 @@ internal sealed class VRKeyboard : MonoBehaviour
         pokes[0].Reset();
         pokes[1].Reset();
         canvas.gameObject.SetActive(true);
+        PlaceIcons();
         RefreshPreview();
     }
 
@@ -552,7 +548,13 @@ internal sealed class VRKeyboard : MonoBehaviour
         );
         if (reason == DenyReason.None)
             return true;
-        Affordance.DenyKept(left, keyImages[index].transform.position, reason);
+        Affordance.DenyKept(
+            left,
+            keyPlates[index].transform.position,
+            reason,
+            default,
+            reason == DenyReason.PackFull ? HintText.KeyFieldFull : HintText.KeyRejected
+        );
         return false;
     }
 
@@ -582,7 +584,7 @@ internal sealed class VRKeyboard : MonoBehaviour
         field.ForceLabelUpdate();
     }
 
-    /// <summary>Done: what Enter does in the field (submit, then leave it), or the dialog's answer.</summary>
+    /// <summary>Enter: what it does in the field (submit, then leave it), or the dialog's answer.</summary>
     private void Finish()
     {
         var input = field;
@@ -594,7 +596,7 @@ internal sealed class VRKeyboard : MonoBehaviour
         Close(submitted: true);
     }
 
-    /// <summary>Close: leave the field, keeping what was typed, or abort the dialog.</summary>
+    /// <summary>Cancel: leave the field, keeping what was typed, or abort the dialog.</summary>
     private void Dismiss()
     {
         if (field != null)
@@ -640,22 +642,15 @@ internal sealed class VRKeyboard : MonoBehaviour
         Paint(index, PressedColor);
     }
 
-    /// <summary>Colours key <paramref name="index"/> and its label together, so the label always reads on it.</summary>
-    private void Paint(int index, Color key)
-    {
-        keyImages[index].color = key;
-        keyLabels[index].color = LabelColorFor(key);
-    }
+    /// <summary>Colours key <paramref name="index"/> with its label and icon, so they always read on it.</summary>
+    private void Paint(int index, Color key) =>
+        LookKit.Tint(keyButtons[index], keyPlates[index], key, LabelColorFor(key), keyMarks[index]);
 
-    /// <summary>Navy on the cream pressed and shift-on keys, cream on the navy ones.</summary>
+    /// <summary>Navy on the cream pressed and shift-on keys, cream on the others.</summary>
     private static Color LabelColorFor(Color key) =>
-        key == PressedColor || key == ShiftOnColor
-            ? SettingsColors.TextSelectedColor
-            : SettingsColors.TextDefaultColor;
+        key == PressedColor || key == ShiftOnColor ? LookKit.Window : LookKit.Cream;
 
-    private static Color Opaque(Color c) => new(c.r, c.g, c.b, 1f);
-
-    /// <summary>The colours the first <paramref name="kind"/> key is drawn in now, for the self-test's contrast
+    /// <summary>The colours the first <paramref name="kind"/> key rests in now, for the self-test's contrast
     /// check.</summary>
     internal static bool TryKeyLook(KeyKind kind, out Color key, out Color label)
     {
@@ -665,7 +660,7 @@ internal sealed class VRKeyboard : MonoBehaviour
         for (int i = 0; i < instance.keys.Length; i++)
             if (instance.keys[i].Kind == kind)
             {
-                key = instance.keyImages[i].color;
+                key = instance.keyButtons[i].colors.normalColor;
                 label = instance.keyLabels[i].color;
                 return true;
             }

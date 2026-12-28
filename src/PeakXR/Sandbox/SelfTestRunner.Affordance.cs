@@ -4,6 +4,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.UI.Affordances;
+using PeakXR.UI.Spatial;
 using PeakXR.VR;
 using UnityEngine;
 using Zorro.Core;
@@ -28,7 +29,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.65-hints-off", 25f, HintsOffStep());
         yield return VRStep("vr.66-refusal-over-ambient", 10f, RefusalOverAmbientStep());
         yield return HandStep("vr.67-edge-ring", 15f, EdgeRingStep());
-        yield return VRStep("vr.220-first-refusal-label", 26f, FirstRefusalLabelStep());
+        yield return VRStep("vr.220-refusal-plate", 26f, RefusalPlateStep());
         yield return VRStep("vr.232-deny-retry-haptic", 10f, DenyRetryHapticStep());
         yield return VRStep("vr.233-haptic-detail", 10f, HapticDetailStep());
         yield return VRStep("vr.234-cue-volume", 10f, CueVolumeStep());
@@ -262,9 +263,9 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>vr.67: a refusal at a hand held behind the head. Its real ring is out of sight, so ui.affordance also
-    /// draws the in-view edge copy (<see cref="CueEdge"/>) toward it; the copy must lie wholly inside the headset's
-    /// view while the real ring stays where it is.</summary>
+    /// <summary>vr.67: a refusal at a hand held behind the head. Over the hand its plate would be out of sight, so
+    /// it stands at the view's edge (<see cref="CueEdge"/>) instead, wholly inside the headset's view, with its pointer
+    /// toward the hand.</summary>
     IEnumerator EdgeRingStep()
     {
         if (!Affordance.Enabled)
@@ -279,7 +280,7 @@ internal sealed partial class SelfTestRunner
         Affordance.ResetGate();
         float mark = CueMark();
         Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
-        // The head stays put: the hand is behind it, and the edge copy is what must show.
+        // The head stays put: the hand is behind it, and the plate must come to the view.
         yield return ExpectCue(left, DenyReason.NotNow, mark, within: 1f, seen: false);
         if (!stepOk)
             yield break;
@@ -288,14 +289,14 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         float off =
             rig != null && rig.Head != null
-                ? Vector3.Angle(rig.Head.forward, h.RingCenter.U() - rig.Head.position)
+                ? Vector3.Angle(rig.Head.forward, Affordance.LastPosition - rig.Head.position)
                 : 0f;
         if (h.EdgeAt < mark)
-            Fail(F($"no edge ring drawn for a ring {off:0} deg off the view"));
+            Fail(F($"no plate at the view's edge for a hand {off:0} deg off the view"));
         else if (RingOutOfView(left, out var view) is { } outside)
             Fail(outside);
         else if (off <= CueEdge.HalfAngle)
-            Fail(F($"the hand's ring was in view ({off:0} deg), so the step proved nothing"));
+            Fail(F($"the hand was in view ({off:0} deg), so the step proved nothing"));
         else
             stepNote = cueNote + view;
     }
@@ -412,9 +413,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.65: with <c>UI.ActionHints</c> off a refusal still gets its cue (the two-handed item held in one
-    /// hand: the NeedsTwoHands buzz on that hand, the other hand's tick) but none of the teal "would work" parts (no
-    /// second-grip or valid-spot ring, no rising note, no reach ray), and with <c>UI.ActionHintText</c> off no
-    /// label.</summary>
+    /// hand: the NeedsTwoHands buzz on that hand, the other hand's tick) but nothing that teaches: no coaching or
+    /// second-grip plate, no teal ring, no rising note, no reach ray. The plate over the held item is another setting's
+    /// (<c>UI.ButtonLabels</c>) and is not judged.</summary>
     IEnumerator HintsOffStep()
     {
         var hook = FindItem(SandboxActions.Items, "RescueHook");
@@ -424,14 +425,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         bool hints = AffordanceFeature.ActionHints.Value;
-        bool text = AffordanceFeature.ActionHintText.Value;
-        bool firstTime = AffordanceFeature.FirstTimeRefusalLabels.Value;
         try
         {
             AffordanceFeature.ActionHints.Value = false;
-            AffordanceFeature.ActionHintText.Value = false;
-            // A first firing would label it (vr.220 covers that); this step is about the text staying off.
-            AffordanceFeature.FirstTimeRefusalLabels.Value = false;
             yield return GiveAndHold(hook);
             if (!stepOk)
                 yield break;
@@ -452,7 +448,10 @@ internal sealed partial class SelfTestRunner
                 AffordanceRuntime.HintDrawn ? "teal would-work ring drawn"
                 : CueLog.Capture.LastSound(CueSound.WouldWork).At >= mark ? "rising note played"
                 : AffordanceRuntime.RayShown ? "reach ray drawn"
-                : AffordanceRuntime.LabelShown ? "text label shown"
+                : HintPlates.TryView(HintSlot.CoachLeft, out var plate)
+                || HintPlates.TryView(HintSlot.CoachRight, out plate)
+                || HintPlates.TryView(HintSlot.SecondGrip, out plate)
+                    ? $"plate '{plate.Text}' shown"
                 : null;
             yield return ShotAt("vr-65-hints-off", Affordance.LastPosition);
             Script(left).Trigger = 0f;
@@ -467,15 +466,13 @@ internal sealed partial class SelfTestRunner
         finally
         {
             AffordanceFeature.ActionHints.Value = hints;
-            AffordanceFeature.ActionHintText.Value = text;
-            AffordanceFeature.FirstTimeRefusalLabels.Value = firstTime;
         }
     }
 
-    /// <summary>vr.220: with <c>UI.ActionHintText</c> off, a reason's first refusal shows its text label beside the
-    /// ring (<c>UI.FirstTimeRefusalLabels</c>); once that cue is gone, the same refusal again shows the ring only. The
-    /// seen-reasons mask is put back after.</summary>
-    IEnumerator FirstRefusalLabelStep()
+    /// <summary>vr.220: a refusal's red plate says why, the first time and every time: its title at 2 degrees em and its how
+    /// rows at 1.3, drawn in the eyes' own pixels, clear above the hand it is about, with even margins and an outline that is
+    /// built once and then left alone. Refusals on both hands show both plates, cut differently.</summary>
+    IEnumerator RefusalPlateStep()
     {
         if (!Affordance.Enabled)
         {
@@ -483,83 +480,142 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         const DenyReason reason = DenyReason.Locked;
-        ulong seen = AffordanceRuntime.Seen;
-        bool text = AffordanceFeature.ActionHintText.Value;
-        bool firstTime = AffordanceFeature.FirstTimeRefusalLabels.Value;
-        try
+        var notes = new List<string>();
+        for (int pass = 0; pass < 2; pass++)
         {
-            AffordanceFeature.ActionHintText.Value = false;
-            AffordanceFeature.FirstTimeRefusalLabels.Value = true;
-            AffordanceRuntime.Seen = seen & ~(1ul << (int)reason);
-            Affordance.ResetGate();
-            if (!Affordance.DenyKeptAtHand(false, reason))
-            {
-                Fail("Locked refusal not accepted");
-                yield break;
-            }
-            yield return Until(
-                () => AffordanceRuntime.LabelShown,
-                1f,
-                "no label on the first Locked refusal"
-            );
-            if (!stepOk)
-                yield break;
-            string first = AffordanceRuntime.LabelText;
-            bool marked = FirstRefusalLabel.Seen(AffordanceRuntime.Seen, reason);
-            var shownLabel = AffordanceRuntime.Label;
-            // Faded in (DenyFade.In), and early in its 1.1 s at full: the fade runs on real time, held time or not.
-            yield return WaitFor(() => shownLabel.color.a >= 0.99f, 0.5f);
-            yield return DrawnOrRecordOnly(
-                shownLabel != null ? shownLabel.rectTransform : null,
-                "vr-220-first-label-eye",
-                cue: true
-            );
-            yield return ShotAt("vr-220-first-label", Affordance.LastPosition);
-            if (
-                first == null
-                || !first.StartsWith(DenyText.Label(reason), System.StringComparison.Ordinal)
-            )
-            {
-                Fail($"first label reads '{first}', not '{DenyText.Label(reason)}'");
-                yield break;
-            }
-            if (!marked)
-            {
-                Fail("Locked not saved as seen after its first label");
-                yield break;
-            }
-            yield return Until(() => !AffordanceRuntime.LabelShown, 6f, "first label never faded");
-            // The seeded run fails on the label above, and still owes the ring's floor reading below (#364).
-            if (!stepOk && !SelfTestFeature.Undrawn)
-                yield break;
+            string what = pass == 0 ? "first" : "second";
+            yield return WaitFor(() => !RefusalUp(), 6f);
             Affordance.ResetGate();
             LookAtHand(false);
             float mark = CueMark();
             if (!Affordance.DenyKeptAtHand(false, reason))
             {
-                Fail("second Locked refusal not accepted");
+                Fail($"the {what} Locked refusal was not accepted");
                 yield break;
             }
             yield return ExpectCue(false, reason, mark);
-            string note = cueNote;
+            // The seeded run fails above, and still owes the plate's floor reading below (#364).
             if (!stepOk && !SelfTestFeature.Undrawn)
                 yield break;
-            if (AffordanceRuntime.LabelShown)
-                Fail($"label shown again on the second Locked refusal; {note}");
-            else
-                stepNote = $"first: '{first.Split('\n')[0]}', second: ring only; {note}";
-            // The ring's own pixels (#364). The same refusal again holds its cue at full a second more
-            // (DenyFade.Refresh), long enough for the reads.
+            notes.Add($"{what}: {cueNote}");
+            yield return RefusalPlate(
+                HintSlot.RefusalRight,
+                what,
+                DenyText.Compose(reason, 0f),
+                notes
+            );
+            if (!stepOk && !SelfTestFeature.Undrawn)
+                yield break;
+            // The same refusal again holds the plate at full (DenyFade.Refresh), long enough for the reads.
             Affordance.ResetGate();
-            if (Affordance.DenyKeptAtHand(false, reason))
-                yield return RingInEyes(false);
+            if (!Affordance.DenyKeptAtHand(false, reason))
+                continue;
+            if (pass == 0)
+            {
+                yield return DrawnOrRecordOnly(
+                    AffordanceRuntime.Label != null ? AffordanceRuntime.Label.rectTransform : null,
+                    "vr-220-refusal-eye",
+                    cue: true
+                );
+                yield return ShotAt("vr-220-refusal", Affordance.LastPosition);
+            }
+            else
+                yield return PlateInEyes(false);
         }
-        finally
+        if (!stepOk)
+            yield break;
+
+        // Both hands at once, with how rows: one with a key, one without.
+        const string rows = "Locked\n[Left trigger] try this\nor wait a moment";
+        yield return WaitFor(() => !RefusalUp(), 6f);
+        Affordance.ResetGate();
+        if (
+            !Affordance.DenyKeptAtHand(true, reason, default, rows)
+            || !Affordance.DenyKeptAtHand(false, reason, default, rows)
+        )
         {
-            AffordanceRuntime.Seen = seen;
-            AffordanceFeature.ActionHintText.Value = text;
-            AffordanceFeature.FirstTimeRefusalLabels.Value = firstTime;
+            Fail("a Locked refusal on each hand was not accepted");
+            yield break;
         }
+        yield return RefusalPlate(HintSlot.RefusalLeft, "left", rows, notes);
+        if (stepOk)
+            yield return RefusalPlate(HintSlot.RefusalRight, "right", rows, notes);
+        if (!stepOk)
+            yield break;
+        yield return ShotAt("vr-220-both-hands", HandsMid());
+        bool left = HintPlates.TryView(HintSlot.RefusalLeft, out var one);
+        bool right = HintPlates.TryView(HintSlot.RefusalRight, out var other);
+        if (!left || !right)
+            Fail("a refusal on each hand does not show two plates");
+        else if (one.Seed == other.Seed)
+            Fail("both hands' plates are cut alike");
+        else
+            stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>The plate in <paramref name="slot"/> says exactly <paramref name="want"/>, title and rows.</summary>
+    IEnumerator PlateReads(HintSlot slot, string want)
+    {
+        yield return WaitFor(
+            () => HintPlates.TryView(slot, out var up) && up.Text == want && up.Alpha > 0f,
+            0.5f
+        );
+        string text = HintPlates.TryView(slot, out var view) ? view.Text : "no plate";
+        if (text != want)
+            Fail($"{slot} reads '{text.Replace('\n', '/')}', not '{want.Replace('\n', '/')}'");
+    }
+
+    static bool RefusalUp() =>
+        HintPlates.TryView(HintSlot.RefusalLeft, out _)
+        || HintPlates.TryView(HintSlot.RefusalRight, out _);
+
+    static HintSlot RefusalSlot(bool left) => left ? HintSlot.RefusalLeft : HintSlot.RefusalRight;
+
+    /// <summary>vr.220's look at one refusal plate, over 30 frames in which it must hold still.</summary>
+    IEnumerator RefusalPlate(HintSlot slot, string what, string text, List<string> notes)
+    {
+        yield return WaitFor(() => HintPlates.TryView(slot, out var up) && up.Alpha >= 0.99f, 0.6f);
+        if (!HintPlates.TryView(slot, out var view) || view.Alpha < 0.99f)
+        {
+            Fail(F($"{what}: no refusal plate at full strength (alpha {view.Alpha:0.00})"));
+            yield break;
+        }
+        string look = PlateBad(view, what, out string seen);
+        notes.Add(seen);
+        int builds = view.Builds;
+        for (int i = 0; i < 30; i++)
+            yield return null;
+        HintPlates.TryView(slot, out var after);
+        string bad =
+            !view.Refused ? "the plate is not the refusal's red"
+            : !view.Text.StartsWith(text, System.StringComparison.Ordinal)
+                ? $"the plate does not read '{text}'"
+            : look != null ? look
+            : after.Builds != builds ? $"the outline was built {after.Builds - builds} more times"
+            : null;
+        if (bad != null)
+            Fail($"{bad} | {seen}");
+    }
+
+    /// <summary>What is wrong with a plate's look, or null: its letters, its margins, and whether it stands clear of the
+    /// spot it is about.</summary>
+    static string PlateBad(in HintView view, string what, out string seen)
+    {
+        float scale = SpatialRuntime.TextScale;
+        var eye = VRRig.Instance.Head.position;
+        float clear = Vector3.Angle(view.Centre - eye, view.Anchor - eye) - view.Degrees.y / 2f;
+        seen = F(
+            $"{what}: '{view.Text.Replace('\n', ' ')}' title {view.TitleDegrees:0.00} deg, rows {view.HowDegrees:0.00} deg, {clear:0.0} deg over its spot, margins left {view.Margins.Left:0.0} right {view.Margins.Right:0.0} top {view.Margins.Top:0.0} bottom {view.Margins.Bottom:0.0} px"
+        );
+        return view.TitleDegrees < ReadableText.PromptDegrees * scale - 0.05f
+                ? "the title is under 2 degrees"
+            : view.HowDegrees > 0f && view.HowDegrees < ReadableText.MinDegrees * scale - 0.05f
+                ? "the how rows are under 1.3 degrees"
+            : view.Margins.Least < HintLook.PadY - 0.1f ? "a margin is under 20 px"
+            : view.Margins.Uneven > HintLook.Depth + 0.1f
+                ? "opposite margins differ by more than 5.5 px"
+            : !view.AtEdge && clear <= 0f ? "the plate lies on the spot it is about"
+            : null;
     }
 
     /// <summary>vr.60: a held climbing spike aimed at the open sky, then level at a test wall just past the spike's
@@ -643,21 +699,20 @@ internal sealed partial class SelfTestRunner
     /// vr.675 (#446): the marks at the end of a far aim do not grow with the distance. A ChainShooter in the right hand,
     /// then a RescueHook in the left, each aimed 20 degrees up at open sky. Its sight (<c>UI.HUD.Reticle</c> Hand, no
     /// finger on the trigger), at least 35 m out, is at most 0.6 m and at least 0.65 degrees wide. With the finger on, the
-    /// refused aim's ring is within 10 % of 2.5 degrees times its far share (0.70 m at 40 m), and with
-    /// <c>UI.ActionHintText</c> on the reason's text stands clear above that ring. The limits are written out here, so the
+    /// refused aim's ring is within 10 % of 2.5 degrees times its far share (0.70 m at 40 m), and stays a ring without
+    /// words. Then the trigger pulled there gets the red plate at the hand; a launcher that is refused for its missing second
+    /// hand is only felt, so that one stops at the ring. The limits are written out here, so the
     /// step also runs on a build without the cap.
     /// </summary>
     IEnumerator FarMarksStep()
     {
         var cfg = UI.World.UIWorldFeature.Settings;
-        var hintText = AffordanceFeature.ActionHintText;
-        if (cfg == null || hintText == null || !Affordance.Enabled)
+        if (cfg == null || !Affordance.Enabled)
         {
             Fail("setup did not hold: no ui.world settings or ui.affordance");
             yield break;
         }
         var wasReticle = cfg.Reticle.Value;
-        bool wasText = hintText.Value;
         var fails = new List<string>();
         var notes = new List<string>();
         try
@@ -665,7 +720,6 @@ internal sealed partial class SelfTestRunner
             cfg.Reticle.Value = UI.World.ReticleMode.Hand;
             for (int i = 0; i < LauncherRingItems.Length; i++)
             {
-                hintText.Value = false;
                 yield return FarMarksOf(LauncherRingItems[i], left: i == 1, fails, notes);
                 if (!stepOk)
                     yield break;
@@ -678,11 +732,10 @@ internal sealed partial class SelfTestRunner
         finally
         {
             cfg.Reticle.Value = wasReticle;
-            hintText.Value = wasText;
         }
     }
 
-    /// <summary>vr.675 for one launcher in one hand; <c>UI.ActionHintText</c> is off as it starts.</summary>
+    /// <summary>vr.675 for one launcher in one hand.</summary>
     IEnumerator FarMarksOf(string launcher, bool left, List<string> fails, List<string> notes)
     {
         var rig = VRRig.Instance;
@@ -795,31 +848,37 @@ internal sealed partial class SelfTestRunner
             fails.Add(ring + F($": not {want:0.00} deg within 10 %"));
         yield return ShotAt($"vr-675-{launcher}-refused", at);
 
-        // Its reason's text, over the ring as the eye sees it.
-        AffordanceFeature.ActionHintText.Value = true;
-        yield return HoldAim(aim, () => AffordanceRuntime.LabelShown, 2f);
-        yield return HoldAim(aim, () => false, 0.3f);
-        if (!AffordanceRuntime.LabelShown || !Ring(out at, out radius))
+        var slot = left ? HintSlot.RefusalLeft : HintSlot.RefusalRight;
+        if (HintPlates.TryView(slot, out var early))
+            fails.Add($"{launcher}: a plate '{early.Text}' before any pull");
+
+        var hold = new ItemHoldInfo();
+        if (
+            hold.Bind(HeldItem())
+            && !ItemHoldTable.CanUse(
+                hold.Profile.Handedness,
+                LocalHold.TwoHand,
+                Interact.InteractConfig.Instance.RequireTwoHands
+            )
+        )
         {
-            fails.Add($"{launcher}: no text at the refused aim with UI.ActionHintText on");
+            notes.Add(launcher + ": pull not judged, it needs both hands");
             yield break;
         }
-        var label = AffordanceRuntime.Label;
-        var bounds = label.textBounds;
-        var eye = rig.Head.position;
-        var low = label.transform.TransformPoint(new Vector3(bounds.center.x, bounds.min.y, 0f));
-        // Elevations, not heights: the label stands nearer to the eye than its ring.
-        float clear =
-            Elevation(low - eye)
-            - Elevation(at - eye)
-            - CueLayout.AngularDegrees(radius, Vector3.Distance(at, eye)) * 0.5f;
-        string text = F(
-            $"{launcher} text '{AffordanceRuntime.LabelText.Split('\n')[0]}' {clear:0.00} deg over the ring's top"
+        Affordance.ResetGate();
+        Script(left).Trigger = 1f;
+        yield return HoldAim(aim, () => AffordanceRuntime.DeniedPlate(left, out _, out _), 2f);
+        bool said = HintPlates.TryView(slot, out var plate);
+        string pull = F(
+            $"{launcher} pulled: plate '{(said ? plate.Text.Replace('\n', ' ') : "none")}', title {plate.TitleDegrees:0.00} deg, {Vector3.Distance(plate.Anchor, rig.Hand(left).position):0.00} m from the hand"
         );
-        notes.Add(text);
-        if (!(clear > 0f))
-            fails.Add(text + ": it lies on the ring");
-        yield return ShotAt($"vr-675-{launcher}-refused-text", at);
+        notes.Add(pull);
+        if (!said || !plate.Refused)
+            fails.Add(pull + ": no red plate");
+        else if (plate.TitleDegrees < ReadableText.PromptDegrees * SpatialRuntime.TextScale - 0.05f)
+            fails.Add(pull + ": under 2 degrees");
+        yield return ShotAt($"vr-675-{launcher}-pulled", rig.Hand(left).position);
+        Script(left).Trigger = 0f;
 
         // Holds the barrel along a world direction until the condition holds or the time is up.
         IEnumerator HoldAim(Vector3 along, System.Func<bool> done, float seconds)
@@ -842,8 +901,6 @@ internal sealed partial class SelfTestRunner
 
         bool Ring(out Vector3 centre, out float r) =>
             AffordanceRuntime.HoverDrawn(left, out _, out centre, out r);
-
-        static float Elevation(Vector3 v) => Mathf.Asin(v.normalized.y) * Mathf.Rad2Deg;
     }
 
     /// <summary>The second half of vr.60: <paramref name="wall"/> moved so its face stands 1 m past the spike's
@@ -1205,14 +1262,14 @@ internal sealed partial class SelfTestRunner
         return drawn > 0 ? null : $"red preview on {tinted.Length} renderer(s), none drawn";
     }
 
-    /// <summary>Null when the live refusal's ring is drawn, near the refused spot and big enough to read
+    /// <summary>Null when the live refusal's plate is drawn, near the refused spot and big enough to read
     /// (<see cref="CueLayout.Readable"/>); else why not.</summary>
     static string CueCheck()
     {
         var rig = VRRig.Instance;
         if (rig == null || rig.Head == null)
             return "no head";
-        if (!AffordanceRuntime.DeniedRing(Affordance.LastLeft, out var center, out float radius))
+        if (!AffordanceRuntime.DeniedPlate(Affordance.LastLeft, out var center, out float radius))
             return "deny cue not drawn while the attempt is held";
         return CueLayout.Readable(
             rig.Head.position.N(),

@@ -415,18 +415,16 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>World metres the ring sits over its anchor (HoldCue's own offset, HoldCue.cs:19).</summary>
     private const float SpotRing = 0.08f;
 
-    /// <summary>World metres from the anchor up to the label: the mark at <see cref="SpotRing"/> plus ui.affordance's
-    /// 0.1 (AffordanceRuntime's label over a spot).</summary>
-    private const float SpotLabel = 0.18f;
+    /// <summary>World metres from the anchor up to the middle of the prompt's plate: the mark at <see cref="SpotRing"/>,
+    /// and the 12 degrees at <see cref="SpotAhead"/> by which a plate with a two-line title and two rows stands over its
+    /// mark (<see cref="SpatialMath.TargetLabel(System.Numerics.Vector3, System.Numerics.Vector3, float, float)"/>).</summary>
+    private const float SpotLabel = 0.25f;
 
     /// <summary>Degrees off the look past which the prompt hides and gives the triggers back.</summary>
     private const float SpotCone = 35f;
 
-    /// <summary>The rebind prompt's second line (GameInputIsolation's): smaller and paler.</summary>
-    private const string StartHeightSmall = "\n<size=72%><color=#d8f4ee>";
-
     private const string StartHeightWaitText =
-        "Height check: stand still" + StartHeightSmall + "on the ground, look ahead</color></size>";
+        "Height check: stand still\non the ground, look ahead";
     private readonly SpectateFloor spectateFloor = new();
     private readonly DesktopMirror mirror = new();
 
@@ -1316,10 +1314,7 @@ internal sealed class RigDriver : MonoBehaviour
                 break;
             case StartHeightEvent.Skipped:
                 Affordance.Cancel(offLeft);
-                startHeightNotice =
-                    "Height kept"
-                    + StartHeightSmall
-                    + "Hold both sticks in to set it</color></size>";
+                startHeightNotice = "Height kept\nHold both sticks in to set it";
                 startHeightNoticeUntil = Time.unscaledTime + 5f;
                 break;
             case StartHeightEvent.Retry:
@@ -1333,8 +1328,8 @@ internal sealed class RigDriver : MonoBehaviour
         );
     }
 
-    /// <summary>The prompt's mark and text at the spot, the lit triggers, and while measuring the haptic ramp, so
-    /// the measure is felt without looking at anything.</summary>
+    /// <summary>The prompt's plate at the spot, and while measuring the haptic ramp, so the measure is felt without looking
+    /// at anything.</summary>
     private void ShowStartHeight(bool offLeft)
     {
         var phase = startHeight.Phase;
@@ -1343,10 +1338,7 @@ internal sealed class RigDriver : MonoBehaviour
         var at = startHeightSpot.position + Vector3.up * SpotRing;
         // The off hand's hover slot, drawn at the spot.
         Affordance.Mark(offLeft, at, DenyHint.At(at), StartHeightText(offLeft), forceText: true);
-        UI.Controllers.ControllerHints.Mark(offLeft, VRControl.Trigger);
-        if (phase == StartHeightPhase.Prompt)
-            UI.Controllers.ControllerHints.Mark(!offLeft, VRControl.Trigger);
-        else
+        if (phase == StartHeightPhase.Measuring)
             Affordance.Progress(!offLeft, startHeight.Progress);
     }
 
@@ -1366,29 +1358,29 @@ internal sealed class RigDriver : MonoBehaviour
         if (key == startHeightTextKey && startHeightText != null)
             return startHeightText;
         startHeightTextKey = key;
-        string dom = offLeft ? "RIGHT" : "LEFT",
-            off = offLeft ? "LEFT" : "RIGHT";
-        string domTrigger = TriggerGlyph(!offLeft),
-            offTrigger = TriggerGlyph(offLeft);
-        string skip = StartHeightSmall + off + " " + offTrigger + ": skip</color></size>";
+        string confirm = TriggerRow(!offLeft);
+        string skip = TriggerRow(offLeft) + "skip";
         startHeightText =
             measuring ? "Hold still" + skip
-            : startHeight.Retrying
-                ? "Could not measure: hold still\n" + dom + " " + domTrigger + ": try again" + skip
+            : startHeight.Retrying ? "Could not measure: hold still" + confirm + "try again" + skip
             : (rig.SeatedMode ? "Sit up straight" : "Stand straight")
-                + ", look ahead\n"
-                + dom
-                + " "
-                + domTrigger
-                + ": set height"
+                + ", look ahead"
+                + confirm
+                + "set height"
                 + skip;
         return startHeightText;
     }
 
-    private static string TriggerGlyph(bool left) =>
-        ControllerLabels.Glyph(VRControl.Trigger, left, XRInputSampler.ControllerName(left));
+    /// <summary>The start of a how row that names this hand's trigger (<see cref="HintLine"/>).</summary>
+    private static string TriggerRow(bool left) =>
+        "\n["
+        + ControllerLabels.KeyCap(
+            ControllerLabels.Glyph(VRControl.Trigger, left, XRInputSampler.ControllerName(left)),
+            left
+        )
+        + "] ";
 
-    /// <summary>A start height notice at the off hand, with its text forced on. False (a refusal shows at that hand,
+    /// <summary>A start height notice at the off hand, with its text. False (a refusal shows at that hand,
     /// the rate limit, no ui.affordance) leaves the caller to try again next frame.</summary>
     private bool Tell(string text)
     {
@@ -1396,14 +1388,7 @@ internal sealed class RigDriver : MonoBehaviour
         var hand = rig.Hand(left);
         if (
             hand == null
-            || !Affordance.Inform(
-                left,
-                hand.position,
-                DenyReason.Coach,
-                DenyHint.On(hand),
-                text,
-                forceText: true
-            )
+            || !Affordance.Inform(left, hand.position, DenyReason.Coach, DenyHint.On(hand), text)
         )
             return false;
         StartHeightSaid = text;
@@ -1428,7 +1413,7 @@ internal sealed class RigDriver : MonoBehaviour
     }
 
     /// <summary>Stands the prompt ahead of the level look, at eye level: the player is asked to look ahead, so
-    /// that is where the text is. The label point is kept in the origin's space, in room metres; the ring and the
+    /// that is where the text is. The plate's point is kept in the origin's space, in room metres; the ring and the
     /// mark hang under it by the world metres HoldCue and ui.affordance draw them at.</summary>
     private void PlaceStartHeightSpot()
     {

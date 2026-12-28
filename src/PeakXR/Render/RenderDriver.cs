@@ -869,11 +869,11 @@ internal sealed class RenderDriver : MonoBehaviour
         string advice = (canLower, refresh) switch
         {
             (true, true) => System.FormattableString.Invariant(
-                $". Lower Render scale in the VR tab and restart, or set the headset to {fits:0} Hz"
+                $"\nLower Render scale in the settings and restart, or set the headset to {fits:0} Hz"
             ),
-            (true, false) => ". Lower Render scale in the VR tab and restart",
+            (true, false) => "\nLower Render scale in the settings and restart",
             (false, true) => System.FormattableString.Invariant(
-                $". Set the headset to {fits:0} Hz"
+                $"\nSet the headset to {fits:0} Hz"
             ),
             _ => "",
         };
@@ -883,10 +883,7 @@ internal sealed class RenderDriver : MonoBehaviour
             hand.position,
             DenyReason.HappenedHere,
             DenyHint.Wrist(),
-            System.FormattableString.Invariant(
-                $"{shown} of {report.Hz:0} Hz: GPU too slow{advice}"
-            ),
-            forceText: true
+            System.FormattableString.Invariant($"GPU too slow\n{shown} of {report.Hz:0} Hz{advice}")
         );
     }
 

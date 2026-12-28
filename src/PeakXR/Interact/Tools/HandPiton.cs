@@ -57,6 +57,9 @@ internal static class HandPiton
 
     internal static bool PlacingLeft => left;
 
+    /// <summary>Where the placing hand's piton goes in, for the plate that shows its cast.</summary>
+    internal static Vector3 Point => point;
+
     /// <summary>Pitons this path has placed, for the self-test.</summary>
     internal static int Placed { get; private set; }
 

@@ -158,8 +158,7 @@ public static partial class SandboxActions
                     hand.position,
                     DenyReason.HappenedHere,
                     DenyHint.Wrist(),
-                    RunNotice,
-                    forceText: true
+                    HintText.SandboxRun
                 )
             )
                 return;

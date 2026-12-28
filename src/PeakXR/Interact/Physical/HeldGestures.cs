@@ -2,6 +2,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
+using PeakXR.UI.Spatial;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -76,6 +77,14 @@ internal static class HeldGestures
     // The holding hand or head lost tracking since the last tracked frame (see Tick).
     private static bool dropped;
     private static bool facing;
+
+    /// <summary>The held item's own action with <see cref="HintText.HoldStill"/>, made once per item.</summary>
+    private static string stillText;
+
+    /// <summary>A coaching text: what the game calls the action, and how to do it. Builds a string: keep it while both
+    /// read the same.</summary>
+    internal static string Coaching(string action, string how) =>
+        string.IsNullOrWhiteSpace(action) ? how : HintText.FromGame(action) + "\n" + how;
 
     public static void Reset()
     {
@@ -182,14 +191,17 @@ internal static class HeldGestures
         );
 
     /// <summary>A rest with the item at the mouth or read spot from a hand just out of reach (<see cref="ReachNudge"/>):
-    /// a teal ring where the hand goes, no haptic.</summary>
-    internal static void NudgeHand(VRRig rig, Transform hand, bool left) =>
+    /// says so over the item, no haptic. With interact.items off nothing tracks the item: then where the hand goes.</summary>
+    internal static void NudgeHand(VRRig rig, Transform hand, bool left)
+    {
+        var item = ItemGestures.Held;
         Affordance.Mark(
             left,
             hand.position,
-            DenyHint.At(HandSpot(rig.Head, hand)),
-            "Raise your hand"
+            item != null ? DenyHint.On(item.transform) : DenyHint.At(HandSpot(rig.Head, hand)),
+            HintText.RaiseHand
         );
+    }
 
     /// <summary>An item arrived in this hand (drawn from a slot, picked up at the body): it did not come here to be used,
     /// so the hand has to move once first. The face too: the game's props are big, and a Cursed Skull that arrived in
@@ -206,6 +218,7 @@ internal static class HeldGestures
         var hand = ItemGestures.HoldingHand(rig);
         if (ItemGestures.ItemChanged)
         {
+            stillText = null;
             Mouth.Reset();
             ResetBody();
             ResetFace();
@@ -315,11 +328,13 @@ internal static class HeldGestures
         {
             // The trigger is refused for it: warn, and ring the face where it has to go. An item already there from a
             // low hand: it is the hand that has to come up (#229).
+            bool lowHand = contact && !reach;
             Affordance.DenyAtHand(
                 left,
                 DenyReason.DangerSoon,
-                DenyHint.At(contact && !reach ? HandSpot(rig.Head, hand) : spot),
-                ItemGestures.Held
+                DenyHint.At(lowHand ? HandSpot(rig.Head, hand) : spot),
+                ItemGestures.Held,
+                lowHand ? HintText.CursedRaiseHand : HintText.CursedToEyes
             );
         }
     }
@@ -362,8 +377,8 @@ internal static class HeldGestures
 
     /// <summary>
     /// The trigger on food or drink held away from the mouth (Interaction.TriggerEats off): it is not eaten, so say
-    /// where it goes instead of doing nothing. A soft refusal at the hand with the would-work ring at the mouth. Also
-    /// food whose far end is at the mouth from a hand out of reach (#229), ringed where the hand goes.
+    /// where it goes instead of doing nothing: a tick, and the item's own plate once more (<see cref="HeldHints"/>). Food
+    /// whose far end is at the mouth from a hand out of reach (#229) says over the item that the hand has to come up.
     /// </summary>
     private static void MouthHint(VRRig rig, Transform hand, bool left, UseGesture use)
     {
@@ -403,14 +418,30 @@ internal static class HeldGestures
                 Affordance.DenyAtHand(left, Inventory.PackPanel.Instance.HandVerdict(left));
             return;
         }
-        // The food already at the mouth from a low hand: ring where the hand goes, not the mouth it already reaches.
-        // A coaching ring, not a refusal; the hand's context (a friend's mouth) may still turn it into one (#249).
-        var hint = DenyHint.At(atMouth ? HandSpot(rig.Head, hand) : mouth);
+        // Coaching, not a refusal; the hand's context (a friend's mouth) may still turn it into one (#249).
+        DenyHint hint = default;
         var r = Affordance.InContext(left, DenyReason.NotHere, ref hint);
         if (r == DenyReason.NotHere)
-            Affordance.Inform(left, hand.position, DenyReason.Coach, hint);
+        {
+            bool lowHand = atMouth && !reach;
+            Affordance.Inform(
+                left,
+                ItemGestures.Held.Center(),
+                DenyReason.Coach,
+                default,
+                lowHand && Affordance.Hints ? HintText.RaiseHand : null
+            );
+            if (!lowHand)
+                HeldHints.Again();
+        }
         else if (r != DenyReason.None)
-            Affordance.DenyAtHand(left, r, hint);
+            Affordance.DenyAtHand(
+                left,
+                r,
+                hint,
+                null,
+                r == DenyReason.WrongAngle ? ParityFeedback.SideText(ItemGestures.Held) : null
+            );
     }
 
     private static void UpdateBugle(VRRig rig, ItemGesturesConfig cfg, Transform hand, float dt)
@@ -542,15 +573,18 @@ internal static class HeldGestures
         );
         if (BodyUse.Settling || BodyUse.NeedsStill)
         {
-            // Nothing is spent yet, and leaving is free: say what it takes before the game's cast ring takes over. At
-            // the hand, as the chest point is inside the torso and unseen.
-            var spot = onForearm ? other.position : hand.position;
-            Affordance.Mark(left, spot, DenyHint.At(spot), "Hold still");
+            // Nothing is spent yet, and leaving is free: say what it takes before the cast's bar takes over.
+            var item = ItemGestures.Held;
+            stillText ??= Coaching(
+                LocalizedText.GetText(item.UIData.mainInteractPrompt),
+                HintText.HoldStill
+            );
+            Affordance.Mark(left, hand.position, DenyHint.On(item.transform), stillText);
             if (BodyUse.Settling)
                 Affordance.Progress(left, BodyUse.Fraction);
         }
         else if (BodyUse.Parked)
-            SlotCue(rig, left);
+            WheelCue(left);
         if (on && !was)
         {
             // A wrap: one thump in the holding hand (body cues stay on one hand).
@@ -563,30 +597,20 @@ internal static class HeldGestures
             GestureRequests.Primary();
     }
 
-    /// <summary>A rest at a slot started nothing, on purpose (<see cref="SelfUseDwell"/>): say what the slot does instead,
-    /// which matters most with the <c>Chest</c> layout, whose slots cover most of the chest.</summary>
-    private static void SlotCue(VRRig rig, bool left)
+    /// <summary>A rest that started nothing, on purpose (<see cref="SelfUseDwell"/>): the wheel slice under the laser holds
+    /// the use back, so say why it refuses the item. At a belt slot the lit cell says what a release does.</summary>
+    private static void WheelCue(bool left)
     {
-        var inv = Inventory.BodyInventory.Instance;
-        var c = Character.localCharacter;
-        int slot = inv.HeldSlot(c, left);
-        if (slot < 0)
-        {
-            // The wheel slice under the laser holds the use back: why it refuses the item.
-            if (Inventory.PackPanel.Instance.Refuses(left) && rig.Hand(left) != null)
-                Affordance.Hover(
-                    left,
-                    rig.Hand(left).position,
-                    Inventory.PackPanel.Instance.HandVerdict(left)
-                );
-            return;
-        }
-        var at = rig.Origin.TransformPoint(inv.Anchor(slot));
-        var refusal = inv.StowRefusal(c, slot);
-        if (refusal == DenyReason.None)
-            Affordance.Mark(left, at, DenyHint.At(at), "Let go to stow");
-        else
-            Affordance.Hover(left, at, refusal);
+        if (
+            Inventory.BodyInventory.Instance.HeldSlot(Character.localCharacter, left) < 0
+            && Inventory.PackPanel.Instance.Refuses(left)
+        )
+            Affordance.Hover(
+                left,
+                ItemGestures.Held.Center(),
+                Inventory.PackPanel.Instance.HandVerdict(left),
+                say: true
+            );
     }
 
     /// <summary>The chest the held item is pressed against: this far under the eyes, metres.</summary>

@@ -11,26 +11,23 @@ namespace PeakXR.UI.Spatial;
 /// <c>GUIManager.UpdateRope</c>, A/GUIManager.cs:661, while a <c>RopeSpool</c> is held) moves next to the spool, and
 /// the item's fuel or uses (<c>DataEntryKey.UseRemainingPercentage</c>, the value the hotbar fuel bar reads in
 /// <c>InventoryItemUI.TrySetFuel</c>, A/InventoryItemUI.cs:159-181) shows as a rimmed ring (<see cref="UsesRingView"/>)
-/// on the inner side of the holding hand, clear of the button labels on its outer side and the progress ring above
-/// it, full ones too, as the hotbar shows a full bar; not for a rope spool, whose length gauge already says it. A worn
+/// on the inner side of the holding hand, clear of the plate over the item (<see cref="HeldHints"/>), full ones too, as
+/// the hotbar shows a full bar; not for a rope spool, whose length gauge already says it. A worn
 /// pack with fuel (the Jetpack: the back slot's <c>UseRemainingPercentage</c>, kept by CharacterMovement.TryJetpack,
 /// A/CharacterMovement.cs:448-457, and RPCAddFuelToJetpack, A/CharacterBackpackHandler.cs:166-178) shows the same
 /// ring just past the stamina bar's left end, wherever that bar is drawn (wrist, top of view, body panel), as the
 /// hotbar's backpack cell shows its fuel bar (A/InventoryItemUI.cs:110, :159-181). Rings hide while a menu or the
-/// laser is up. Each is redrawn only when its value changes. The throw
-/// charge bar (<c>throwGO</c>, A/GUIManager.cs:112, button fallback only) sits above the throwing hand, backed by its own
-/// <c>BarShadow</c> child (no PeakXR plate).
+/// laser is up. Each is redrawn only when its value changes.
 /// </summary>
 internal sealed class HeldGauges
 {
     /// <summary>The held ring's outer diameter, degrees: three times the old 2.6 degree arc, which read as a sliver.</summary>
     internal const float FuelDegrees = 7.5f;
 
-    /// <summary>The labels' hand clearance (<see cref="ButtonLabels"/>), so the ring clears the hand as they do.</summary>
+    /// <summary>The game's hand mesh around the grip pose is chunky; this clears it.</summary>
     private const float HandRadius = 0.08f;
 
     private readonly SpatialBox rope = new("PeakXR_RopeGauge");
-    private readonly SpatialBox throwBar = new("PeakXR_ThrowBar");
     private GameObject fuelRoot;
     private UsesRingView fuelRing;
 
@@ -58,7 +55,6 @@ internal sealed class HeldGauges
     {
         ropeShown = false;
         rope.Restore();
-        throwBar.Restore();
         SetFuel(-1f);
         ShowPack(-1f);
     }
@@ -67,7 +63,6 @@ internal sealed class HeldGauges
     {
         ropeShown = false;
         rope.Forget();
-        throwBar.Forget();
     }
 
     /// <summary>The held ring while drawn: its root (placed and scaled to the outer diameter) and value (self-test).</summary>
@@ -94,11 +89,6 @@ internal sealed class HeldGauges
         {
             rope.Move(hudRoot, gui.ui_rope.transform, Vector2.zero);
             rope.SetVisible(true);
-        }
-        if (!throwBar.Holding && gui.throwGO != null)
-        {
-            throwBar.Move(hudRoot, gui.throwGO.transform, Vector2.zero);
-            throwBar.SetVisible(true);
         }
         // UI_Rope draws its coil and length text far from its rect's centre (they sat 0.6 m off, on the ground, while
         // the rect was beside the spool): centre the drawn text on the box origin each time it shows, for a few
@@ -141,25 +131,6 @@ internal sealed class HeldGauges
         if (item == null)
             return;
         var eye = rig.Head.position;
-        if (throwBar.Holding && throwBar.Item(0) != null && throwBar.Item(0).gameObject.activeSelf)
-        {
-            // The button-held throw charge (A/GUIManager.cs:682): just above the throwing hand.
-            var hand = rig.Hand(LocalHold.ItemInLeftHand);
-            if (hand != null)
-            {
-                // Clear of the game's chunky hand and the held item, toward the eye.
-                var p = hand.position + Vector3.up * 0.14f;
-                p += (eye - p).normalized * 0.06f;
-                throwBar.Pose(
-                    p,
-                    SpatialRuntime.FaceEye(p, eye),
-                    SpatialMath.MetersPerPixel(
-                        Vector3.Distance(p, eye),
-                        SpatialRuntime.DegreesPerPixel * 0.8f
-                    )
-                );
-            }
-        }
         if (rope.Holding && rope.Item(0) != null && rope.Item(0).gameObject.activeSelf)
         {
             // Above the spool and a little toward you, clear of the rope that pays out of it.
@@ -180,8 +151,8 @@ internal sealed class HeldGauges
             var hand = rig.Hand(left);
             if (hand == null)
                 return;
-            // Beside the holding hand as you see it, on its inner side: the button labels take the outer side
-            // (ButtonLabels.Column) and the progress ring and throw bar the space above. Mirrors with the hand.
+            // Beside the holding hand as you see it, on its inner side: the item's plate takes the space above. Mirrors
+            // with the hand.
             var p = SpatialMath
                 .BesideHand(
                     eye.ToNumerics(),

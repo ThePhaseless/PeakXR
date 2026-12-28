@@ -12,37 +12,18 @@ using UnityEngine.Rendering;
 namespace PeakXR.UI.Affordances;
 
 /// <summary>
-/// Draws what <see cref="Affordance"/> reports: per-hand denied haptic patterns; per cue a red ring at the refused
-/// spot and, when the caller knows what would work, a teal ring at that spot joined to the red one by a thin teal
-/// line; one two-line reason label (reason, then next step) sized like the ui.spatial labels in the game's prompt
-/// font; and, while a hand points to interact, a faint ray as long as the real interaction reach. The reach matches
-/// interact.physical's clamp (InteractPatches.Raycasts: <c>Interaction.distance</c> minus the hand's offset from
-/// the camera), and an interactible that the ray finds past it gets a hover cue. Everything fades; nothing flashes.
+/// Draws what <see cref="Affordance"/> reports: per-hand denied haptic patterns; per refusal a red plate at the refused
+/// spot that says why and what to do instead, per notice or coaching mark a navy one (<see cref="HintPlates"/>); where the
+/// caller knows what would work, a teal ring at that spot joined to the refused one by a thin teal line; a ring at a spot
+/// the hand points at where the game would refuse; and, while a hand points to interact, a faint ray as long as the real
+/// interaction reach. The reach matches interact.physical's clamp (InteractPatches.Raycasts: <c>Interaction.distance</c>
+/// minus the hand's offset from the camera), and an interactible that the ray finds past it gets a hover cue. Everything
+/// fades; nothing flashes.
 /// </summary>
 [DefaultExecutionOrder(31300)]
 internal sealed class AffordanceRuntime : MonoBehaviour
 {
     private const int RingPoints = 24;
-    private const float LabelPixels = 30f;
-
-    /// <summary>Em height in degrees of a short hint's label at <c>UI.TextScale</c> 1, for the self-test.</summary>
-    internal const float HintDegrees = LabelPixels * SpatialRuntime.MinDegreesPerPixel;
-
-    /// <summary>The label of a mark whose text is the message (rig.camera's start height prompt): the game's interact
-    /// prompt size, <see cref="ReadableText.PromptDegrees"/> at the floor <see cref="SpatialRuntime.MinDegreesPerPixel"/>,
-    /// so its small line (72 %) clears <see cref="ReadableText.MinDegrees"/> as written. <see cref="LabelPixels"/> is a
-    /// short hint's 1.35 degrees, which the prompt font's lowercase turns into specks at a glance (#456); its small line
-    /// is lifted to the floor (<see cref="ReadableText.LiftSmall"/>, #459).</summary>
-    private static readonly float PromptPixels = ReadableText.Pixels(
-        ReadableText.PromptDegrees,
-        SpatialRuntime.MinDegreesPerPixel
-    );
-
-    /// <summary>Degrees kept between a label's text and the ring under it.</summary>
-    private const float LabelRingGap = 0.5f;
-    private const float LabelWidth = 480f;
-    private const float LabelHeight = 100f;
-    private const float HoverLabelAfter = 0.4f;
     private const float HoverFade = 0.15f;
     private const float RayWidth = 0.0025f;
 
@@ -73,16 +54,15 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     );
     private static readonly RaycastHit[] RayHits = new RaycastHit[16];
 
-    /// <summary>Labels that ride on a hand stay at least this far from the eye, a comfortable focus distance.</summary>
-    private const float MinLabelDistance = 0.45f;
-
-    /// <summary>One cue in the world: refused spot (ring plus glyph), valid spot (double ring), the line between with a
-    /// chevron travelling toward the valid spot.</summary>
+    /// <summary>One cue in the world: the refused spot (a plate, or a hover's ring with its glyph), the valid spot (double
+    /// ring), the line between with a chevron travelling toward the valid spot.</summary>
     private sealed class Cue
     {
-        public LineRenderer Deny,
-            Hint,
+        public LineRenderer Hint,
             Link;
+
+        /// <summary>A hover's ring at the refused spot; a refusal has a plate there and none of these.</summary>
+        public LineRenderer Deny;
 
         /// <summary>Children of <see cref="Deny"/> (they share its pose): slash, bar or pin, and the wait arc.</summary>
         public LineRenderer Mark,
@@ -101,9 +81,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             InnerRim;
         public LineRenderer Chevron;
 
-        /// <summary>Ring at a spot only: how much of <see cref="Inner"/> is drawn, 0 to 1.</summary>
-        public float Fill = 1f;
-
+        public bool Left;
         public CueGlyph Glyph;
         public Vector3 Position;
         public DenyReason Reason;
@@ -114,44 +92,44 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         /// (<see cref="MarkSize.FarShare"/>).</summary>
         public float Degrees;
 
-        /// <summary>The refused spot was the hand itself (a held item): the cue rides above the hand, clear of it.</summary>
+        /// <summary>The refusal is about the hand itself, with nothing in it: the plate follows the hand.</summary>
         public bool AtHand;
 
-        /// <summary>Label text in place of the reason's own (an item name), or null.</summary>
-        public string Text;
+        /// <summary>The refusal is about this item in the hand: the plate follows it, and once the item is destroyed keeps
+        /// its last place.</summary>
+        public Item Item;
+
+        /// <summary>What the plate keeps clear of, metres.</summary>
+        public float Radius = HintPlates.SpotRadius;
+
+        /// <summary>What its plate reads, or null for a ring. <see cref="Text"/> is the caller's part of it: a hover
+        /// composes a new line only when that, the reason or the distance (in 10 cm steps) changes.</summary>
+        public string Line,
+            Text;
+        public int Decimeters;
 
         // Hover bookkeeping.
         public int Frame = -10;
 
-        /// <summary>The mark's text is the message itself: it shows with <c>UI.ActionHintText</c> off, at once,
-        /// whatever else owns the label.</summary>
+        /// <summary>The mark's text is the message itself: it stands in front of a notice at the same hand.</summary>
         public bool ForceText;
-        public float Since,
-            SeenAt = -100f;
+        public float SeenAt = -100f;
 
         // Refusal bookkeeping (one refusal cue per hand). The refused attempt is still held (the trigger, else the
         // grip, that was down when it was refused): the cue stays.
-        public bool Left;
         public float At = -100f;
         public bool Holding;
         public bool ByTrigger;
         public float HeldUntil = -100f;
         public float HoldCap;
 
+        /// <summary>The slot's plate was this cue's in the last pose.</summary>
+        public bool Fed;
+
         /// <summary>This frame's opacity of a refusal cue.</summary>
         public float Alpha;
 
-        /// <summary>A refusal's in-view copy at the edge of the view cone while its real spot is out of sight
-        /// (<see cref="CueEdge"/>), and the pointer from it toward the real spot.</summary>
-        public Cue Edge;
-        public LineRenderer Pointer,
-            PointerRim;
-        public bool EdgeOn;
-
-        /// <summary>Unit direction on the view from the centre toward the real spot, while the edge copy shows.</summary>
-        public Vector3 EdgeOutward;
-
-        /// <summary>Its ring has been drawn at a readable opacity since it started.</summary>
+        /// <summary>Its plate has been drawn at a readable opacity since it started.</summary>
         public bool Drawn = true;
     }
 
@@ -169,7 +147,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private readonly float[] feltAt = { float.NegativeInfinity, float.NegativeInfinity };
 
     /// <summary>How long after a refusal's buzz began a notice at that hand waits, seconds: the 0.17 s pattern, then time
-    /// enough that a ring is not taken for its reason.</summary>
+    /// enough that a plate is not taken for its reason.</summary>
     private const float FeltSeconds = 0.5f;
 
     /// <summary>One refusal cue per hand (0 left, 1 right): a refusal on one hand never replaces the other's, so a
@@ -181,33 +159,21 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         new(),
     };
 
-    /// <summary>The refusal or notice shown last: the label follows it.</summary>
+    /// <summary>The refusal or notice shown last.</summary>
     private Cue denied;
-
-    /// <summary>The refusal whose label shows because its reason fired for the first time
-    /// (<c>UI.FirstTimeRefusalLabels</c>); null when none.</summary>
-    private Cue firstLabel;
-
-    /// <summary>The label shows this frame: <c>UI.ActionHintText</c>, or a first-time refusal still on show.</summary>
-    private bool textOn;
 
     /// <summary>The refusal whose red preview <see cref="DenyTint"/> shows (one at a time).</summary>
     private Cue tintOwner;
-    private readonly Cue[] hovers = { new(), new() };
+    private readonly Cue[] hovers =
+    {
+        new() { Left = true },
+        new(),
+    };
 
-    /// <summary>Per hand, the ring at a held item's second grip, or at the spot a held item is meant for
-    /// (<see cref="GripRing"/>): only its <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/>
-    /// and <see cref="Cue.Alpha"/>, and its <see cref="Cue.Text"/> on the label when that is free.</summary>
+    /// <summary>Per hand, the ring at a held item's second grip (<see cref="GripRing"/>): only its <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/>
+    /// and <see cref="Cue.Alpha"/>, and its <see cref="Cue.Line"/> on a plate.</summary>
     private readonly Cue[] grips = { new(), new() };
     private LineRenderer ray;
-    private GameObject labelRoot;
-    private TextMeshProUGUI label;
-    private GUIManager fontFrom;
-    private Material fontClone;
-
-    /// <summary><see cref="fontClone"/> with the full halo in place of the tight one, for a prompt label: a dark
-    /// backing that holds over sunlit sand and sky.</summary>
-    private Material promptClone;
     private bool built;
 
     /// <summary>HideAll has run and nothing was shown since: flat play skips the per-frame hide.</summary>
@@ -216,67 +182,13 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>Every cue was idle at the last full pose, which hid them all: later idle frames skip posing.</summary>
     private bool idlePosed;
 
-    // What the label shows now: the denial (-1), a hover (hand index) or a second-grip ring (2 + hand index), its
-    // reason and distance step.
-    private int labelOwner = -1;
-    private DenyReason labelReason;
-    private int labelDecimeters;
-    private string labelText;
-
-    /// <summary>The hover or second-grip cue that owns the label; only while <see cref="labelOwner"/> is not negative.</summary>
-    private Cue OwnerCue => labelOwner < 2 ? hovers[labelOwner] : grips[labelOwner - 2];
-
-    /// <summary><see cref="OwnerCue"/>'s opacity, under the same condition.</summary>
-    private float OwnerAlpha(float now) =>
-        labelOwner < 2 ? HoverAlpha(hovers[labelOwner], now) : GripAlpha(grips[labelOwner - 2]);
-
     public static void Create()
     {
         var go = new GameObject("PeakXR_Affordance");
         DontDestroyOnLoad(go);
         instance = go.AddComponent<AffordanceRuntime>();
         instance.denied = instance.denials[1];
-        UnityEngine.SceneManagement.SceneManager.activeSceneChanged += (_, _) => FlushSeen();
     }
-
-    private static ulong seenBits;
-    private static bool seenLoaded,
-        seenDirty;
-    private bool wasPaused;
-
-    /// <summary>Refusal reasons that have shown their first-time label (<see cref="FirstRefusalLabel"/>). Kept in
-    /// memory: setting <c>UI.SeenRefusals</c> saves the whole config file and fires its change events, a hitch at the
-    /// moment of a refusal, so the entry is written by <see cref="FlushSeen"/> when the pause menu opens or closes, the
-    /// scene changes or the game quits.</summary>
-    internal static ulong Seen
-    {
-        get
-        {
-            if (!seenLoaded)
-            {
-                seenBits = AffordanceFeature.SeenRefusals.Value;
-                seenLoaded = true;
-            }
-            return seenBits;
-        }
-        set
-        {
-            seenBits = value;
-            seenLoaded = true;
-            seenDirty = true;
-        }
-    }
-
-    /// <summary>Saves <see cref="Seen"/> to <c>UI.SeenRefusals</c> if it changed since.</summary>
-    internal static void FlushSeen()
-    {
-        if (!seenDirty)
-            return;
-        seenDirty = false;
-        AffordanceFeature.SeenRefusals.Value = seenBits;
-    }
-
-    private void OnApplicationQuit() => FlushSeen();
 
     /// <summary>The red preview the caller just set (a placement ghost, a tint target) belongs to the refusal shown
     /// last, and ends with it.</summary>
@@ -288,7 +200,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     /// <summary>A refusal (not a notice) is still on show at this hand: what the player just tried and why it failed
     /// outranks a notice, which waits instead of replacing it (vr.47: a MicAlwaysOn notice took the hand's cue). So is
-    /// one that is only felt, for <see cref="FeltSeconds"/>: a ring that soon reads as its reason (vr.101: a thorn's
+    /// one that is only felt, for <see cref="FeltSeconds"/>: a plate that soon reads as its reason (vr.101: a thorn's
     /// Stuck buzz with the hand near the mouth showed "Mic is always on" 0.07 s in).</summary>
     public static bool RefusalShowing(bool left)
     {
@@ -303,19 +215,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             && !DenyFade.Over(Time.unscaledTime - d.At, d.HeldUntil - d.At);
     }
 
-    /// <param name="notice">Information, not a refusal: no red ring, a single TICK, the label in the hint colour.</param>
-    /// <param name="forceText">The label shows while this cue does, as a first-time label would.</param>
+    /// <param name="line">What the plate reads. A notice with nothing to say is only felt.</param>
+    /// <param name="notice">Information, not a refusal: a navy plate and a single TICK.</param>
     /// <param name="buzz">A refusal's DENY or SLIP triple plays: false when the report continues an attempt already
-    /// felt (<see cref="DenyGate.NewAttempt"/>), so the ring and sound repeat without it.</param>
+    /// felt (<see cref="DenyGate.NewAttempt"/>), so the plate and sound repeat without it.</param>
     public static void Show(
         bool left,
         Vector3 pos,
         DenyReason reason,
         DenyHint hint,
+        string line,
         bool notice = false,
-        string text = null,
         bool atHand = false,
-        bool forceText = false,
         bool buzz = true
     )
     {
@@ -337,6 +248,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         }
         else if (buzz)
             self.StartBuzz(left, reason, now);
+        if (notice && line.Length == 0)
+            return;
         var d = self.denials[left ? 0 : 1];
         // The same refusal reported again while its cue is up (even every frame) keeps one live cue: it never
         // restarts from 0, which would blink or never get drawn (DenyFade.Refresh).
@@ -346,44 +259,30 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             now,
             d.Reason == reason && d.Notice == notice
         );
-        // Diagnostic (rare, so the string is fine): this hand's previous cue was replaced before its ring was ever
-        // drawn, which a self-test reports as "no ring drawn".
+        // Diagnostic (rare, so the string is fine): this hand's previous cue was replaced before its plate was ever
+        // drawn, which a self-test reports as "no plate drawn".
         if (!d.Drawn && d.Reason != DenyReason.None && now - d.At < 1f)
             Plugin.Log.LogInfo(
                 $"[ui.affordance] {(left ? "left" : "right")} {d.Reason} replaced by {reason} "
-                    + $"{now - d.At:0.000} s after it, before its ring was drawn"
+                    + $"{now - d.At:0.000} s after it, before its plate was drawn"
             );
-        // The same refusal still on show keeps its first-time label; a new firing of a seen reason shows none.
-        bool continues = start == d.At && d.Reason == reason && self.firstLabel == d;
         if (start != d.At)
             d.Drawn = false;
-        // A cue with nothing to say (a coaching ring with no text) has no label, so it uses up no first-time label.
-        bool first = false;
-        if (HasText(reason, text))
-        {
-            ulong seen = Seen;
-            first =
-                FirstRefusalLabel.Show(
-                    false,
-                    AffordanceFeature.FirstTimeRefusalLabels.Value,
-                    ref seen,
-                    reason
-                ) || continues;
-            // In memory now; the config file is saved later (FlushSeen), never in the middle of a refusal.
-            if (seen != Seen)
-                Seen = seen;
-        }
-        self.firstLabel = first || (forceText && text != null) ? d : null;
         d.Notice = notice;
         d.Glyph = DenyGlyph.For(reason);
-        d.Text = text;
+        d.Line = line;
         PlayCue(reason, notice, pos, hint);
-        // The source decides, not distance: a refusal of the hand's own action (Affordance.DenyAtHand) rides the hand
-        // and is about the item in it; a world target 30 cm away stays a world cue.
-        d.AtHand = atHand;
         var held =
             Character.localCharacter != null ? Character.localCharacter.data.currentItem : null;
         bool carrying = held != null && LocalHold.ItemInLeftHand == left;
+        // The source decides, not distance: a refusal of the hand's own action (Affordance.DenyAtHand) is about the item
+        // in it, else about the hand; a world target 30 cm away stays a world cue.
+        d.Item = atHand && carrying ? held : null;
+        d.AtHand = atHand && !carrying;
+        d.Radius =
+            d.Item != null ? HintPlates.Radius(d.Item)
+            : d.AtHand ? CueLayout.AboveHand
+            : HintPlates.SpotRadius;
         // A placement ghost or tint target comes from the caller (ClaimTint). This hand's new refusal ends its own old
         // preview, never the other hand's.
         if (self.tintOwner == d || self.tintOwner == null || !DenyTint.Active)
@@ -401,12 +300,20 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         d.HoldCap = DenyFade.HoldCap(d.ByTrigger, carrying);
         d.HeldUntil = now;
         self.denied = d;
-        self.SetLabel(-1, reason, hint.Meters, text);
     }
 
-    /// <summary>The live refusal ring of the <paramref name="left"/> hand, for the self-test: false unless it is drawn
-    /// and clearly visible. Per hand, so a notice on the other hand meanwhile (a free-hand hint) does not hide it.</summary>
-    public static bool DeniedRing(bool left, out Vector3 center, out float radius)
+    private static HintSlot SlotOf(bool left, bool notice) =>
+        (left, notice) switch
+        {
+            (true, false) => HintSlot.RefusalLeft,
+            (false, false) => HintSlot.RefusalRight,
+            (true, true) => HintSlot.CoachLeft,
+            _ => HintSlot.CoachRight,
+        };
+
+    /// <summary>The live plate of the <paramref name="left"/> hand's refusal or notice, for the self-test: false unless it
+    /// is drawn and clearly visible. <paramref name="radius"/> is half its height, metres.</summary>
+    public static bool DeniedPlate(bool left, out Vector3 center, out float radius)
     {
         center = default;
         radius = 0f;
@@ -414,24 +321,21 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (self == null || !self.built)
             return false;
         var d = self.denials[left ? 0 : 1];
-        if (!d.Deny.enabled)
-            return false;
-        var t = d.Deny.transform;
-        center = t.position;
-        radius = t.localScale.x;
-        return d.Deny.sharedMaterial.color.a > 0.3f;
+        return d.Alpha > 0f
+            && HintPlates.Drawn(
+                SlotOf(left, d.Notice),
+                out center,
+                out radius,
+                out float alpha,
+                out _
+            )
+            && alpha > 0.3f;
     }
 
-    /// <summary>Keeps the <paramref name="left"/> hand's refusal ring and its dark rim out of the eyes, all else of the
-    /// cue and its record as they are, for the self-test's pixel read (#364).</summary>
-    public static void HideRing(bool left, bool hide)
-    {
-        var self = instance;
-        if (self == null || !self.built)
-            return;
-        var d = self.denials[left ? 0 : 1];
-        d.Deny.forceRenderingOff = d.RingRim.forceRenderingOff = hide;
-    }
+    /// <summary>Keeps the <paramref name="left"/> hand's refusal plate out of the eyes, all else of the cue and its record
+    /// as they are, for the self-test's pixel read (#364).</summary>
+    public static void HidePlate(bool left, bool hide) =>
+        HintPlates.KeepOut(SlotOf(left, notice: false), hide);
 
     /// <summary>A teal "would work" part (valid-spot ring, link, chevron) is drawn now, for the self-test.</summary>
     public static bool HintDrawn
@@ -450,22 +354,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         }
     }
 
-    /// <summary>The reason label is up now (<c>UI.ActionHintText</c>, a reason's first firing, or a text that is
-    /// forced: a mark's, a second-grip ring's), for the self-test.</summary>
-    public static bool LabelShown =>
-        instance != null && instance.labelRoot != null && instance.labelRoot.activeSelf;
+    /// <summary>A plate is up now, for the self-test.</summary>
+    public static bool LabelShown => HintPlates.Latest != null;
 
-    /// <summary>The label's text now, for the self-test.</summary>
-    public static string LabelText =>
-        instance != null && instance.label != null ? instance.label.text : null;
+    /// <summary>What the plate that came up last reads (title, then how rows), for the self-test.</summary>
+    public static string LabelText => HintPlates.Latest?.Text;
 
-    /// <summary>The label's text component, for the self-test to measure its angular size.</summary>
-    public static TMP_Text Label => instance != null ? instance.label : null;
+    /// <summary>That plate's title, for the self-test to measure its angular size.</summary>
+    public static TMP_Text Label => HintPlates.Latest?.Title;
 
-    /// <summary>A refusal cue, or a notice shown as one (<see cref="Affordance.Inform"/>: its ring, glyph, edge copy and
-    /// label), drawn this frame, for the self-test's eye reads: it fades on real time and reads as a change between two
-    /// reads (#320). Hover and grip rings are not counted. <paramref name="reason"/> and <paramref name="text"/> (its
-    /// label text in place of the reason's, or null) name it.</summary>
+    /// <summary>A refusal cue, or a notice shown as one (<see cref="Affordance.Inform"/>), drawn this frame, for the
+    /// self-test's eye reads: it fades on real time and reads as a change between two reads (#320). Hover and grip rings are
+    /// not counted. <paramref name="reason"/> and <paramref name="text"/> (what it reads) name it.</summary>
     public static bool CueDrawn(out DenyReason reason, out string text)
     {
         reason = default;
@@ -474,10 +374,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         if (self == null || !self.built || !Affordance.Enabled)
             return false;
         foreach (var d in self.denials)
-            if (d.Alpha > 0.001f) // PoseCue's own threshold
+            if (d.Alpha > 0.001f)
             {
                 reason = d.Reason;
-                text = d.Text;
+                text = d.Line;
                 return true;
             }
         return false;
@@ -493,17 +393,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>
     /// The free hand's ring at the held item's second grip: the hover's teal double ring at <paramref name="spot"/>
     /// at <paramref name="alpha"/>, which the caller fades (Core <see cref="SecondGripRing"/>), with no line, chevron
-    /// or sound. <paramref name="text"/> shows on the label while nothing else does, whatever
-    /// <c>UI.ActionHintText</c> says. <paramref name="fill"/> is how much of the inner ring is drawn, for a hold that
-    /// fills it (<see cref="Affordance.Goal"/>). Call every frame it shows; a frame without a call hides it.
+    /// or sound. <paramref name="text"/> stands over it on a plate. Call every frame it shows; a frame without a
+    /// call hides it.
     /// </summary>
-    public static void GripRing(
-        bool left,
-        Vector3 spot,
-        float alpha,
-        string text = null,
-        float fill = 1f
-    )
+    public static void GripRing(bool left, Vector3 spot, float alpha, string text = null)
     {
         var self = instance;
         if (self == null)
@@ -511,11 +404,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         var g = self.grips[left ? 0 : 1];
         g.Position = spot;
         g.Alpha = alpha;
-        g.Text = text;
-        g.Fill = fill;
+        g.Line = text;
         g.Reason = DenyReason.Coach;
-        g.Notice = true;
-        g.ForceText = text != null;
         g.Frame = Time.frameCount;
     }
 
@@ -536,19 +426,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         return true;
     }
 
-    /// <summary>As above, with how much of the inner ring is drawn (0 to 1, in steps of one ring segment).</summary>
-    public static bool GripRingDrawn(bool left, out Vector3 center, out float alpha, out float fill)
-    {
-        fill = 0f;
-        if (!GripRingDrawn(left, out center, out alpha))
-            return false;
-        var inner = instance.grips[left ? 0 : 1].Inner;
-        if (inner.enabled)
-            fill = inner.loop ? 1f : (inner.positionCount - 1f) / RingPoints;
-        return true;
-    }
-
-    /// <summary>Any part of the <paramref name="left"/> hand's hover cue (rings, glyph, line, chevron) is drawn now,
+    /// <summary>Any part of the <paramref name="left"/> hand's hover cue (rings, glyph, line, chevron, plate) is drawn now,
     /// and for which reason, for the self-test.</summary>
     public static bool HoverDrawn(bool left, out DenyReason reason)
     {
@@ -558,17 +436,21 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             return false;
         var h = self.hovers[left ? 0 : 1];
         reason = h.Reason;
-        return h.Deny.enabled || h.Hint.enabled || h.Link.enabled || h.Chevron.enabled;
+        return h.Deny.enabled
+            || h.Hint.enabled
+            || h.Link.enabled
+            || h.Chevron.enabled
+            || HoverPlateDrawn(h, out _, out _, out _);
     }
 
     /// <summary>The <paramref name="left"/> hand's hover or mark ring as drawn now, for the self-test: true while its
     /// refused ring (else its teal valid-spot ring) is enabled and clearly visible. <paramref name="reason"/> is the
-    /// hover's reason, <paramref name="center"/> that ring's centre. Hovers never reach <see cref="CueLog"/>, so this
-    /// is how a step sees them.</summary>
+    /// hover's reason, <paramref name="center"/> that ring's centre, or the spot its plate points at. Hovers
+    /// never reach <see cref="CueLog"/>, so this is how a step sees them.</summary>
     public static bool HoverDrawn(bool left, out DenyReason reason, out Vector3 center) =>
         HoverDrawn(left, out reason, out center, out _);
 
-    /// <summary>As above, with that ring's <paramref name="radius"/> in metres.</summary>
+    /// <summary>As above, with that ring's <paramref name="radius"/> in metres (half the height of a plate).</summary>
     public static bool HoverDrawn(
         bool left,
         out DenyReason reason,
@@ -584,6 +466,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             return false;
         var h = self.hovers[left ? 0 : 1];
         reason = h.Reason;
+        if (HoverPlateDrawn(h, out center, out radius, out float alpha))
+            return alpha > 0.3f;
         var ring =
             h.Deny.enabled ? h.Deny
             : h.Hint.enabled ? h.Hint
@@ -593,6 +477,15 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         center = ring.transform.position;
         radius = ring.transform.localScale.x;
         return ring.sharedMaterial.color.a > 0.3f;
+    }
+
+    /// <summary>The hover's plate is drawn: the spot it points at, half its height in metres and its opacity.</summary>
+    private static bool HoverPlateDrawn(Cue h, out Vector3 spot, out float half, out float alpha)
+    {
+        spot = PlateSpot(h);
+        half = alpha = 0f;
+        return h.Fed
+            && HintPlates.Drawn(SlotOf(h.Left, h.Notice), out _, out half, out alpha, out _);
     }
 
     /// <summary>Nobody else marks the <paramref name="left"/> hand's hover slot: it was last written over a frame
@@ -607,7 +500,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         return h.ForceText || h.Frame < Time.frameCount - 1;
     }
 
-    /// <summary>Per frame while it holds; silent (a refusal that follows sounds once, with its own ring).</summary>
+    /// <summary>Per frame while it holds; silent (a refusal that follows sounds once, with its own plate). A
+    /// <paramref name="notice"/> is a coaching mark: a navy plate, or nothing without a <paramref name="text"/>.
+    /// <paramref name="say"/> draws the refusal's red plate in place of the ring.</summary>
     public static void Hover(
         bool left,
         Vector3 pos,
@@ -615,25 +510,37 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         DenyHint hint,
         bool notice = false,
         string text = null,
-        bool forceText = false
+        bool forceText = false,
+        bool say = false
     )
     {
         var self = instance;
         if (self == null)
             return;
         var h = self.hovers[left ? 0 : 1];
-        var now = Time.unscaledTime;
-        if (h.Reason != reason || h.Frame < Time.frameCount - 1)
-            h.Since = now;
+        int dm = Mathf.RoundToInt(Mathf.Max(0f, hint.Meters) * 10f);
+        if (notice)
+            h.Line = text ?? "";
+        else if (!say)
+            h.Line = null;
+        else if (
+            h.Notice
+            || h.Line == null
+            || h.Reason != reason
+            || h.Decimeters != dm
+            || !ReferenceEquals(h.Text, text)
+        )
+            h.Line = text ?? DenyText.Compose(reason, dm * 0.1f);
+        h.Text = text;
+        h.Decimeters = dm;
         h.Glyph = DenyGlyph.For(reason);
         h.Position = pos;
         h.Reason = reason;
         h.Spot = hint;
         h.Notice = notice;
-        h.Text = text;
         h.ForceText = forceText && text != null;
         h.Frame = Time.frameCount;
-        h.SeenAt = now;
+        h.SeenAt = Time.unscaledTime;
     }
 
     private void OnEnable()
@@ -658,7 +565,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     }
 
     /// <summary>The one sound a shown cue plays (<see cref="CueBudget.SoundFor"/>): refused at the spot, a notice's
-    /// bell at its valid spot when the hints show one, nothing for a coaching ring.</summary>
+    /// bell at its valid spot when the hints show one, nothing for a coaching mark.</summary>
     private static void PlayCue(DenyReason reason, bool notice, Vector3 pos, DenyHint hint)
     {
         if (!CueBudget.SoundFor(reason, notice, out var sound))
@@ -668,17 +575,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         CueAudio.Play(sound, spot ? hint.SpotNow : pos, 1f);
     }
 
-    /// <summary>The cue has a label to show: its own text, else the reason's label or hint. Allocation-free.</summary>
-    private static bool HasText(DenyReason reason, string text) =>
-        text != null
-            ? text.Length > 0
-            : DenyText.Label(reason).Length > 0 || DenyText.Hint(reason).Length > 0;
-
-    /// <summary>A cue's stroke colour: teal for a notice, red for a refusal.</summary>
-    private static Color ColorOf(bool notice) =>
-        notice ? Affordance.HintColor : Affordance.DenyColor;
-
-    /// <summary>Only the denied haptic, for a new attempt at a refusal whose ring and sound are still rate-limited
+    /// <summary>Only the denied haptic, for a new attempt at a refusal whose plate and sound are still rate-limited
     /// (<see cref="DenyGate.NewAttempt"/>).</summary>
     public static void BuzzOnly(bool left, DenyReason reason)
     {
@@ -733,15 +630,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     private void LateUpdate()
     {
-        // A menu opening or closing is a still moment to save the seen set.
-        // GUIManager.InPauseMenu (GUIManager.cs:304) uses ?. on a static that outlives its destroyed object during
-        // scene loads, so check the instance with Unity's null first (run 59: 337 NREs on the way to the airport).
-        bool paused = GUIManager.instance != null && GUIManager.InPauseMenu;
-        if (paused != wasPaused)
-        {
-            wasPaused = paused;
-            FlushSeen();
-        }
         var rig = VRRig.Instance;
         if (!Affordance.Enabled || rig == null || rig.Head == null)
         {
@@ -751,28 +639,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         allHidden = false;
         if (!built)
             Build();
-        // Text is optional (UI.ActionHintText, or a reason's first firing): the label is built only when asked for.
-        bool hintText = AffordanceFeature.ActionHintText.Value;
-        // The clock Hover stamps SeenAt with.
-        float now = Time.unscaledTime;
-        textOn =
-            hintText
-            || (firstLabel != null && labelOwner < 0 && denied == firstLabel)
-            // A mark whose text is the message (rig.camera's start height prompt). Written this frame, it takes the
-            // label in Pose below, so the gate cannot wait for labelOwner; after its last frame the label fades with
-            // it, and only while it fades: ForceText stays set on a slot nobody writes any more.
-            || Forced(hovers[0])
-            || Forced(hovers[1])
-            || (labelOwner >= 0 && OwnerCue.ForceText && OwnerAlpha(now) > 0f);
-        if (
-            (hintText || AffordanceFeature.FirstTimeRefusalLabels.Value || textOn)
-            && labelRoot == null
-        )
-            BuildLabel();
-        else if (!textOn && labelRoot != null && labelRoot.activeSelf)
-            labelRoot.SetActive(false);
-        if (labelRoot != null)
-            EnsureFont();
         UpdateRay(rig);
         Pose();
     }
@@ -873,7 +739,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             && (item.isUsingPrimary || item.isUsingSecondary || item.progress > 0f);
     }
 
-    /// <summary>Poses cues and the label; runs late and again right before rendering for the hand-following label.</summary>
+    /// <summary>Poses rings and plates; runs late and again right before rendering for the ones that follow a hand.</summary>
     private void Pose()
     {
         var rig = VRRig.Instance;
@@ -889,16 +755,21 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             && HoverAlpha(hovers[1], now) <= 0f
             && GripAlpha(grips[0]) <= 0f
             && GripAlpha(grips[1]) <= 0f;
+        if (!idle || !idlePosed)
+            PoseCues(rig, now);
+        idlePosed = idle;
+        // Always: other features ask for plates too.
+        HintPlates.Pose(rig, transform);
         if (idle)
-        {
-            if (idlePosed)
-                return;
-            idlePosed = true;
-        }
-        else
-            idlePosed = false;
+            return;
         var eye = rig.Head.position;
+        CapturePlate(denials[0], eye, now);
+        CapturePlate(denials[1], eye, now);
+    }
 
+    private void PoseCues(VRRig rig, float now)
+    {
+        var eye = rig.Head.position;
         for (int i = 0; i < 2; i++)
         {
             var d = denials[i];
@@ -915,11 +786,23 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             }
             d.Alpha = DenyFade.Alpha(now - d.At, d.HeldUntil - d.At);
             var hand = rig.Hand(d.Left);
-            if (d.AtHand && hand != null)
-                d.Position = CueLayout.HandAnchor(hand.position.N(), eye.N()).U();
-            PoseCue(d, eye, d.Alpha);
-            CaptureRing(d, eye, now);
-            PoseEdge(d, rig, eye, now);
+            if (d.Item != null)
+                d.Position = d.Item.Center();
+            else if (d.AtHand && hand != null)
+                d.Position = hand.position;
+            PoseHint(d, eye, d.Alpha, now);
+            // A mark whose text is the message (the start height prompt, which has the triggers) stands in front of a
+            // notice at its hand; the notice comes back when it ends.
+            d.Fed = d.Alpha > 0f && !(d.Notice && hovers[i].ForceText && Written(hovers[i]));
+            if (d.Fed)
+                HintPlates.Show(
+                    SlotOf(d.Left, d.Notice),
+                    d.Line,
+                    d.Position,
+                    d.Radius,
+                    alpha: d.Alpha,
+                    keepInView: true
+                );
         }
         var owner = tintOwner;
         if (DenyTint.Active && owner != null)
@@ -933,44 +816,28 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             else if (owner.Alpha > 0.001f)
                 DenyTint.Apply(owner.Alpha);
         }
-        float denyAlpha = denied.Alpha;
-        // A refusal or notice whose text is still to come or still up keeps the label. Its alpha is 0 in the frame it is
-        // shown, so alpha alone let a steady hover (a refused aim) or the second-grip ring take the label there: the
-        // reason was never read and its first-time label was used up (#447).
-        bool refusal =
-            labelOwner < 0
-            && textOn
-            && HasText(denied.Reason, denied.Text)
-            && !DenyFade.Over(now - denied.At, denied.HeldUntil - denied.At);
 
         for (int i = 0; i < 2; i++)
         {
             var h = hovers[i];
+            var d = denials[i];
             float alpha = HoverAlpha(h, now);
-            // The live refusal of this hand already says it, bigger: no second ring inside it. A mark whose text is the
-            // message says something else than a coaching notice at the same hand, and stays.
-            if (!h.ForceText && denials[i].Alpha > 0f && h.Reason == denials[i].Reason)
+            // The live refusal of this hand already says it, bigger: no second cue inside it.
+            if (!h.Notice && d.Alpha > 0f && h.Reason == d.Reason)
                 alpha = 0f;
-            PoseCue(h, eye, alpha);
-            // A steady hover earns the label, but only once the current owner's label is gone (or it is the owner):
-            // one label at a time, no swapping between hands. A second-grip ring gives way, but only while hover text
-            // can show (UI.ActionHintText): with it off the two would swap the label every other frame.
-            bool ownerLive =
-                labelOwner >= 0
-                    ? labelOwner != i
-                        && OwnerAlpha(now) > 0f
-                        && (labelOwner < 2 || !AffordanceFeature.ActionHintText.Value)
-                    : refusal || denyAlpha > 0f;
-            // A mark whose text is the message takes the label at once on every frame it is written, whatever owns it
-            // (the triggers are taken while it shows). Once it stops it only fades: the notice that follows it keeps
-            // the label, which a fading hover would otherwise take back on the frame the notice is shown.
-            bool takes = h.ForceText ? Forced(h) : now - h.Since >= HoverLabelAfter && !ownerLive;
-            if (alpha > 0f && takes && HasText(h.Reason, h.Text))
-                SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
+            bool ring = h.Line == null;
+            PoseRefused(h, eye, ring ? alpha : 0f, now);
+            PoseHint(h, eye, h.Notice ? 0f : alpha, now);
+            // One plate a slot: this hand's own refusal or notice has it first.
+            h.Fed = !ring && alpha > 0f && Written(h) && !(d.Fed && d.Notice == h.Notice);
+            if (h.Fed)
+                HintPlates.Show(
+                    SlotOf(h.Left, h.Notice),
+                    h.Line,
+                    PlateSpot(h),
+                    HintPlates.SpotRadius
+                );
         }
-        // One label, and a second-grip ring is last in line for it (#447): it takes the label only when none is on show,
-        // and never from a refusal.
-        bool none = labelRoot == null || !labelRoot.activeSelf;
         for (int i = 0; i < 2; i++)
         {
             var g = grips[i];
@@ -978,115 +845,56 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             PoseRing(g.Hint, g.Position, eye, alpha, GripColor, g.Degrees * CueMotion.Breathe(now));
             bool on = alpha > 0.001f;
             g.Inner.widthMultiplier = g.Hint.widthMultiplier;
-            bool filled = on && g.Fill > 0f;
-            if (filled)
-            {
-                SetFill(g.Inner, g.Fill);
-                SetFill(g.InnerRim, g.Fill);
-            }
-            SetLine(g.Inner, filled, alpha, GripColor);
+            SetLine(g.Inner, on, alpha, GripColor);
             g.HintRim.widthMultiplier = g.InnerRim.widthMultiplier =
                 g.Hint.widthMultiplier * GripRimWidth;
             SetLine(g.HintRim, on, alpha, GripRimColor);
-            SetLine(g.InnerRim, filled, alpha, GripRimColor);
-            // A ring without text that follows one with text at the same hand clears its label.
-            if (on && (labelOwner == 2 + i || (g.Text != null && none && !refusal)))
-            {
-                SetLabel(2 + i, DenyReason.Coach, 0f, g.Text);
-                // Taken in this pose, shown in this pose: a refusal with no text to show leaves no blank frame.
-                textOn = true;
-            }
-        }
-
-        PoseLabel(rig, eye, now, denyAlpha);
-    }
-
-    /// <summary>
-    /// The refusal's in-view copy (<see cref="CueEdge"/>): while its real spot lies outside the comfortable cone
-    /// (the head camera's field when known, at most 45 degrees half-angle), the same ring and glyph at the cone's
-    /// edge toward the spot, 1 m from the eye, with a small pointer toward it. The real ring stays drawn.
-    /// </summary>
-    private static void PoseEdge(Cue d, VRRig rig, Vector3 eye, float now)
-    {
-        var e = d.Edge;
-        var forward = rig.Head.forward;
-        float half = CueEdge.ConeHalf(rig.HeadCamera != null ? rig.HeadCamera.fieldOfView : 0f);
-        float off = Vector3.Angle(forward, d.Position - eye);
-        d.EdgeOn = d.Alpha > 0.001f && CueEdge.Needed(off, half, d.EdgeOn);
-        float alpha = d.EdgeOn ? d.Alpha : 0f;
-        e.Glyph = d.Glyph;
-        e.Notice = d.Notice;
-        e.Reason = d.Reason;
-        e.Degrees = d.Degrees;
-        e.Spot = default;
-        e.Position = CueEdge
-            .Spot(
-                eye.N(),
-                forward.N(),
-                d.Position.N(),
-                CueEdge.EdgeDegrees(half, d.Degrees),
-                CueEdge.Depth,
-                out var outward
-            )
-            .U();
-        d.EdgeOutward = outward.U();
-        PoseCue(e, eye, alpha);
-        bool shown = alpha > 0.001f && e.Deny.enabled;
-        if (shown)
-        {
-            var t = e.Deny.transform;
-            var c = t.position;
-            float r = t.localScale.x;
-            var o = outward.U();
-            var across = Vector3.Cross(o, eye - c);
-            across = across.sqrMagnitude > 1e-8f ? across.normalized : Vector3.up;
-            // A chevron just outside the ring, pointing toward the real spot.
-            var tip = c + o * (r * 1.9f);
-            var root = c + o * (r * 1.4f);
-            d.Pointer.SetPosition(0, root + across * (r * 0.45f));
-            d.Pointer.SetPosition(1, tip);
-            d.Pointer.SetPosition(2, root - across * (r * 0.45f));
-            d.Pointer.widthMultiplier = r * 0.18f;
-            for (int i = 0; i < 3; i++)
-                d.PointerRim.SetPosition(i, d.Pointer.GetPosition(i));
-            d.PointerRim.widthMultiplier = d.Pointer.widthMultiplier * RimWidth;
-            if (alpha >= 0.3f)
-                CueLog.Capture.Edge(
-                    d.Left,
-                    c.N(),
-                    CueLayout.AngularDegrees(r, Vector3.Distance(c, eye)),
-                    now
+            SetLine(g.InnerRim, on, alpha, GripRimColor);
+            if (on)
+                HintPlates.Show(
+                    HintSlot.SecondGrip,
+                    g.Line,
+                    g.Position,
+                    HintPlates.SpotRadius,
+                    alpha: alpha
                 );
         }
-        var color = ColorOf(d.Notice);
-        SetLine(d.Pointer, shown, alpha, color);
-        SetLine(d.PointerRim, shown, alpha, RimColor);
     }
 
-    /// <summary>The refusal's ring (a notice's teal one when it has no red one) as the eye sees it, while clearly
-    /// visible: for <see cref="CueLog"/>.</summary>
-    private void CaptureRing(Cue d, Vector3 eye, float now)
+    /// <summary>What a hover's plate is about: a mark says where the hand should go.</summary>
+    private static Vector3 PlateSpot(Cue h) =>
+        h.Notice && h.Spot.HasSpot ? h.Spot.SpotNow : h.Position;
+
+    /// <summary>The refusal's or notice's plate as the eye sees it, while clearly visible: for <see cref="CueLog"/>.</summary>
+    private void CapturePlate(Cue d, Vector3 eye, float now)
     {
-        var ring =
-            d.Deny.enabled ? d.Deny
-            : d.Hint.enabled ? d.Hint
-            : null;
-        if (ring == null || d.Alpha < 0.3f)
+        if (
+            !d.Fed
+            || !HintPlates.Drawn(
+                SlotOf(d.Left, d.Notice),
+                out var center,
+                out float half,
+                out float alpha,
+                out bool atEdge
+            )
+            || alpha < 0.3f
+        )
             return;
         d.Drawn = true;
-        var t = ring.transform;
-        var center = t.position;
         float distance = Vector3.Distance(center, eye);
+        float degrees = CueLayout.AngularDegrees(half, distance);
         CueLog.Capture.Ring(
             d.Left,
             d.Reason,
             d.Glyph,
             center.N(),
-            CueLayout.AngularDegrees(t.localScale.x, distance),
+            degrees,
             DenyTint.Active && tintOwner == d,
             now,
             distance
         );
+        if (atEdge)
+            CueLog.Capture.Edge(d.Left, center.N(), degrees, now);
     }
 
     /// <summary>A refusal draws nothing now: not held, faded out (the same alpha <see cref="Pose"/> computes).</summary>
@@ -1094,12 +902,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         !d.Holding && DenyFade.Alpha(now - d.At, d.HeldUntil - d.At) <= 0f;
 
     /// <summary>A second-grip ring's opacity: what its caller set this frame or the last, else 0.</summary>
-    private static float GripAlpha(Cue g) => g.Frame >= Time.frameCount - 1 ? g.Alpha : 0f;
+    private static float GripAlpha(Cue g) => Written(g) ? g.Alpha : 0f;
 
-    /// <summary>A mark whose text is the message, written this frame: it takes the label at once. Frame order: the
-    /// writer (rig.camera, order 600) marks in frame N; this LateUpdate (31300) of N opens the text gate and builds the
-    /// label, and Pose sets and shows it, so frame N renders ring and text.</summary>
-    private static bool Forced(Cue h) => h.ForceText && h.Frame == Time.frameCount;
+    /// <summary>Its caller wrote it this frame or the last.</summary>
+    private static bool Written(Cue h) => h.Frame >= Time.frameCount - 1;
 
     private static float HoverAlpha(Cue h, float now)
     {
@@ -1107,118 +913,23 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         return h.Reason != DenyReason.None && age < HoverFade ? 1f - age / HoverFade : 0f;
     }
 
-    private void PoseLabel(VRRig rig, Vector3 eye, float now, float denyAlpha)
+    /// <summary>A hover's ring at the spot the game would refuse, with its glyph.</summary>
+    private static void PoseRefused(Cue cue, Vector3 eye, float alpha, float now)
     {
-        if (labelRoot == null || !textOn)
-            return;
-        float alpha;
-        Vector3 anchor;
-        bool atHand = false;
-        bool atEdge = false;
-        if (labelOwner >= 0)
-        {
-            var h = OwnerCue;
-            alpha = h.Reason == labelReason ? (h.ForceText ? 1f : 0.85f) * OwnerAlpha(now) : 0f;
-            anchor = h.Position;
-        }
-        else
-        {
-            alpha = denyAlpha;
-            var hand = rig.Hand(denied.Left);
-            // A refusal of the hand's own action: ride above the hand. A world target or wall: sit above the spot.
-            atHand = hand != null && denied.AtHand;
-            anchor = atHand ? hand.position : denied.Position;
-            // The real spot is out of view: the label goes with the edge copy, or it would say nothing in view.
-            atEdge = denied.EdgeOn && denied.Edge != null;
-        }
-        // Nothing to say (a coaching ring with no text): no label at all.
-        if (alpha <= 0.001f || string.IsNullOrEmpty(label.text))
-        {
-            if (labelRoot.activeSelf)
-                labelRoot.SetActive(false);
-            return;
-        }
-        if (!labelRoot.activeSelf)
-            labelRoot.SetActive(true);
-        // An overhang refusal is on a ceiling: its label hangs below it, not inside the rock.
-        var cue = labelOwner >= 0 ? OwnerCue : denied;
-        // At a spot it rises along the text's own up: world up shrinks in view on a steep aim, back onto the ring.
-        var p =
-            anchor
-            + (
-                cue.Reason == DenyReason.Overhang ? Vector3.up * -0.12f
-                : atHand ? Vector3.up * (CueLayout.AboveHand + 0.07f)
-                : SpatialRuntime.FaceEye(anchor, eye, rig.Head.up)
-                    * Vector3.up
-                    * LabelRise(cue, anchor, eye)
-            );
-        // Toward the eye, off the surface it is about (more for far spots), and never closer than a comfortable focus.
-        var toEye = eye - p;
-        float d = toEye.magnitude;
-        if (atEdge)
-        {
-            // Beside the edge copy on the view-centre side, clear of its ring, so the whole label stays in view.
-            float dpp = SpatialRuntime.DegreesPerPixel;
-            var o = denied.EdgeOutward;
-            float clear = CueEdge.LabelClear(
-                denied.Degrees,
-                Mathf.Min(label.preferredWidth, LabelWidth) * dpp,
-                Mathf.Min(label.preferredHeight, LabelHeight) * dpp,
-                Vector3.Dot(o, rig.Head.right),
-                Vector3.Dot(o, rig.Head.up)
-            );
-            p = CueEdge.LabelSpot(eye.N(), denied.Edge.Position.N(), o.N(), clear).U();
-        }
-        else if (d > 1e-3f)
-        {
-            p += toEye / d * Mathf.Min(d * 0.5f, atHand ? 0.04f : Mathf.Max(0.06f, d * 0.05f));
-            var fromEye = p - eye;
-            if (fromEye.magnitude < MinLabelDistance)
-                p = eye + fromEye.normalized * MinLabelDistance;
-        }
-        float mpp = SpatialMath.MetersPerPixel(
-            Vector3.Distance(p, eye),
-            SpatialRuntime.DegreesPerPixel
-        );
-        labelRoot.transform.SetPositionAndRotation(p, SpatialRuntime.FaceEye(p, eye, rig.Head.up));
-        labelRoot.transform.localScale = new Vector3(mpp, mpp, mpp);
-        var tc = ColorOf(cue.Notice);
-        tc.a = alpha;
-        label.color = tc;
+        PoseRing(cue.Deny, cue.Position, eye, alpha, Affordance.DenyColor, cue.Degrees);
+        cue.RingRim.widthMultiplier = cue.Deny.widthMultiplier * RimWidth;
+        SetLine(cue.RingRim, cue.Deny.enabled, alpha, RimColor);
+        PoseGlyph(cue, cue.Deny.enabled, alpha, Affordance.DenyColor, now);
     }
 
-    /// <summary>Metres a label stands over the ring it is about: the usual 0.1, or more when its text would reach
-    /// down into the ring (a far spot, where 0.1 m is next to nothing in view; more <c>UI.TextScale</c>).</summary>
-    private float LabelRise(Cue cue, Vector3 ring, Vector3 eye)
+    /// <summary>The teal "would work" part, a hint (<c>UI.ActionHints</c>): the valid spot when it is apart from the
+    /// refused one, and the line to it.</summary>
+    private static void PoseHint(Cue cue, Vector3 eye, float alpha, float now)
     {
-        float distance = Vector3.Distance(ring, eye);
-        return Mathf.Max(
-            0.1f,
-            0.5f
-                * SpatialMath.SpanMeters(
-                    distance,
-                    label.preferredHeight * SpatialRuntime.DegreesPerPixel
-                        + cue.Degrees * MarkSize.FarShare(distance)
-                        + 2f * LabelRingGap
-                )
-        );
-    }
-
-    private static void PoseCue(Cue cue, Vector3 eye, float alpha)
-    {
-        float now = Time.unscaledTime;
         var spot = cue.Spot.SpotNow;
-        // The teal valid spot is a hint (UI.ActionHints); without it a notice marks its own spot with the pin.
         bool hint =
             Affordance.Hints && cue.Spot.HasSpot && (spot - cue.Position).sqrMagnitude > 1e-4f;
         bool shown = alpha > 0.001f;
-        // A notice has no refused spot: with no separate hint, its own spot is the teal one (with a pin).
-        bool refusedRing = shown && !(cue.Notice && hint);
-        var color = ColorOf(cue.Notice);
-        PoseRing(cue.Deny, cue.Position, eye, refusedRing ? alpha : 0f, color, cue.Degrees);
-        cue.RingRim.widthMultiplier = cue.Deny.widthMultiplier * RimWidth;
-        SetLine(cue.RingRim, refusedRing && cue.Deny.enabled, alpha, RimColor);
-        PoseGlyph(cue, refusedRing, alpha, color, now);
         PoseRing(
             cue.Hint,
             spot,
@@ -1361,23 +1072,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             line.enabled = on;
     }
 
-    /// <summary>The ring's first <paramref name="fill"/> as an arc from the top, clockwise as the eye sees it; the whole
-    /// closed ring from 1. Points are written only when their number changes.</summary>
-    private static void SetFill(LineRenderer ring, float fill)
-    {
-        bool full = fill >= 1f;
-        int n = full ? RingPoints : Mathf.Max(2, 1 + Mathf.RoundToInt(fill * RingPoints));
-        if (ring.loop == full && ring.positionCount == n)
-            return;
-        ring.loop = full;
-        ring.positionCount = n;
-        for (int i = 0; i < n; i++)
-        {
-            float a = i * Mathf.PI * 2f / RingPoints;
-            ring.SetPosition(i, new Vector3(Mathf.Sin(a), Mathf.Cos(a), 0f));
-        }
-    }
-
     private static void PoseRing(
         LineRenderer ring,
         Vector3 pos,
@@ -1409,37 +1103,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             ring.enabled = true;
     }
 
-    /// <summary>Sets the label text when its owner, reason or distance (in 10 cm steps) changes: a TMP text change
-    /// re-meshes and the string allocates, so never per frame. Every label text passes here, so this is where a small
-    /// line is held to the readable floor.</summary>
-    private void SetLabel(int owner, DenyReason reason, float meters, string text)
-    {
-        int dm = Mathf.RoundToInt(Mathf.Max(0f, meters) * 10f);
-        if (
-            owner == labelOwner
-            && reason == labelReason
-            && dm == labelDecimeters
-            && ReferenceEquals(text, labelText)
-            && owner >= 0
-        )
-            return;
-        labelOwner = owner;
-        labelReason = reason;
-        labelDecimeters = dm;
-        labelText = text;
-        if (label == null)
-            return;
-        // A mark whose text is the message reads as a prompt: the game's prompt size on the full dark halo.
-        bool prompt = owner >= 0 && OwnerCue.ForceText;
-        label.fontSize = prompt ? PromptPixels : LabelPixels;
-        if (fontClone != null)
-            label.fontSharedMaterial = prompt && promptClone != null ? promptClone : fontClone;
-        label.text = ReadableText.LiftSmall(
-            text ?? DenyText.Compose(reason, dm * 0.1f),
-            label.fontSize * SpatialRuntime.MinDegreesPerPixel
-        );
-    }
-
     private void HideAll()
     {
         // A tint or ghost made while hidden (rig briefly gone in VR) still needs disposing.
@@ -1455,31 +1118,23 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         Hide(grips[0]);
         Hide(grips[1]);
         ray.enabled = false;
-        if (labelRoot != null && labelRoot.activeSelf)
-            labelRoot.SetActive(false);
+        HintPlates.Hide();
     }
 
     private static void Hide(Cue cue)
     {
-        cue.Deny.enabled =
-            cue.Hint.enabled =
-            cue.Link.enabled =
-            cue.Mark.enabled =
-            cue.Arc.enabled =
-            cue.RingRim.enabled =
-            cue.MarkRim.enabled =
-            cue.ArcRim.enabled =
-            cue.Inner.enabled =
-            cue.Chevron.enabled =
-                false;
+        cue.Fed = false;
+        cue.Hint.enabled = cue.Link.enabled = cue.Inner.enabled = cue.Chevron.enabled = false;
+        if (cue.Deny != null)
+            cue.Deny.enabled =
+                cue.Mark.enabled =
+                cue.Arc.enabled =
+                cue.RingRim.enabled =
+                cue.MarkRim.enabled =
+                cue.ArcRim.enabled =
+                    false;
         if (cue.HintRim != null)
             cue.HintRim.enabled = cue.InnerRim.enabled = false;
-        if (cue.Edge != null)
-        {
-            Hide(cue.Edge);
-            cue.Pointer.enabled = cue.PointerRim.enabled = false;
-            cue.EdgeOn = false;
-        }
     }
 
     private void Build()
@@ -1493,7 +1148,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             // The second-grip ring sits on the held item, right behind the free hand reaching for it, which hid it
             // depth-tested (run 3, the torch): drawn on top like a refusal, with its dark rims.
             bool grip = cue == grips[0] || cue == grips[1];
-            BuildCue(cue, top || grip);
+            BuildCue(cue, top || grip, ring: !top && !grip);
             if (grip)
             {
                 cue.Degrees = GripRingDegrees;
@@ -1516,15 +1171,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                     3190
                 );
             }
-            if (top)
-            {
-                cue.Edge = new Cue();
-                BuildCue(cue.Edge, true);
-                cue.PointerRim = Line("EdgePointerRim", 3, false, RimColor, true, null, 3190);
-                cue.PointerRim.useWorldSpace = true;
-                cue.Pointer = Line("EdgePointer", 3, false, Affordance.DenyColor, true);
-                cue.Pointer.useWorldSpace = true;
-            }
         }
         ray = Line("PointRay", 2, false, RayColor, drawOnTop: false);
         ray.useWorldSpace = true;
@@ -1533,18 +1179,23 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         CueAudio.Warm();
     }
 
-    /// <summary>One cue's lines: the refused ring with its glyph and rims, the would-work double ring, link and
-    /// chevron.</summary>
-    private void BuildCue(Cue cue, bool top)
+    /// <summary>One cue's lines: for a hover (<paramref name="ring"/>) the refused ring with its glyph and rims, and the
+    /// would-work double ring, link and chevron.</summary>
+    private void BuildCue(Cue cue, bool top, bool ring)
     {
         cue.Degrees = top ? CueLayout.DenyDegrees : CueLayout.HoverDegrees;
-        cue.Deny = Line("DenyRing", RingPoints, true, Affordance.DenyColor, top);
-        // Rims render first (lower queue), so the coloured stroke lies on a dark edge, not on a plate.
-        cue.RingRim = Line("RingRim", RingPoints, true, RimColor, top, cue.Deny.transform, 3190);
-        cue.Mark = Line("Glyph", 2, false, Affordance.DenyColor, top, cue.Deny.transform);
-        cue.MarkRim = Line("GlyphRim", 2, false, RimColor, top, cue.Deny.transform, 3190);
-        cue.ArcRim = Line("WaitArcRim", ArcPoints, false, RimColor, top, cue.Deny.transform, 3190);
-        cue.Arc = Line("WaitArc", ArcPoints, false, Affordance.DenyColor, top, cue.Deny.transform);
+        if (ring)
+        {
+            var red = Affordance.DenyColor;
+            cue.Deny = Line("DenyRing", RingPoints, true, red, top);
+            var at = cue.Deny.transform;
+            // Rims render first (lower queue), so the coloured stroke lies on a dark edge, not on a plate.
+            cue.RingRim = Line("RingRim", RingPoints, true, RimColor, top, at, 3190);
+            cue.Mark = Line("Glyph", 2, false, red, top, at);
+            cue.MarkRim = Line("GlyphRim", 2, false, RimColor, top, at, 3190);
+            cue.ArcRim = Line("WaitArcRim", ArcPoints, false, RimColor, top, at, 3190);
+            cue.Arc = Line("WaitArc", ArcPoints, false, red, top, at);
+        }
         cue.Hint = Line("HintRing", RingPoints, true, Affordance.HintColor, top);
         cue.Inner = Line(
             "HintInner",
@@ -1595,63 +1246,5 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         line.startColor = line.endColor = Color.white;
         line.enabled = false;
         return line;
-    }
-
-    private void BuildLabel()
-    {
-        labelRoot = new GameObject("PeakXR_DenyLabel", typeof(RectTransform), typeof(Canvas));
-        labelRoot.transform.SetParent(transform, false);
-        var labelCanvas = labelRoot.GetComponent<Canvas>();
-        labelCanvas.renderMode = RenderMode.WorldSpace;
-        labelCanvas.sortingOrder = DrawOrder.Refusal;
-        ((RectTransform)labelRoot.transform).sizeDelta = new Vector2(LabelWidth, LabelHeight);
-
-        var textGo = new GameObject("Text", typeof(RectTransform));
-        textGo.transform.SetParent(labelRoot.transform, false);
-        ((RectTransform)textGo.transform).sizeDelta = new Vector2(LabelWidth, LabelHeight);
-        label = textGo.AddComponent<TextMeshProUGUI>();
-        label.fontSize = LabelPixels;
-        label.alignment = TextAlignmentOptions.Center;
-        label.textWrappingMode = TextWrappingModes.NoWrap;
-        label.raycastTarget = false;
-        labelRoot.SetActive(false);
-    }
-
-    /// <summary>The game's prompt font, drawn over the world so a label never sinks into the wall it is about.</summary>
-    private void EnsureFont()
-    {
-        var gui = GUIManager.instance;
-        if (gui == null || gui == fontFrom || label == null)
-            return;
-        var source =
-            gui.interactName != null
-                ? gui.interactName.GetComponentInChildren<TMP_Text>(true)
-                : null;
-        // No prompt font yet: try again next frame.
-        if (source == null || source.font == null)
-            return;
-        fontFrom = gui;
-        label.font = source.font;
-        var mat = label.fontSharedMaterial;
-        if (fontClone != null)
-            Destroy(fontClone);
-        if (promptClone != null)
-            Destroy(promptClone);
-        fontClone = promptClone = null;
-        if (mat != null)
-        {
-            fontClone = new Material(mat) { name = "PeakXR_DenyLabel (on top)" };
-            fontClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
-            // No plate behind the reason: a dark rim keeps the red and teal text readable on snow and sky.
-            TextHalo.Halo(fontClone, light: false, tight: true);
-            promptClone = new Material(mat) { name = "PeakXR_PromptLabel (on top)" };
-            promptClone.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
-            TextHalo.Halo(promptClone, light: false);
-            label.fontSharedMaterial = fontClone;
-        }
-        // Re-render the current text in the new font.
-        int owner = labelOwner;
-        labelOwner = -2;
-        SetLabel(owner, labelReason, labelDecimeters * 0.1f, labelText);
     }
 }

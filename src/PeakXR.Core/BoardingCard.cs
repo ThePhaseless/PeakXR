@@ -36,10 +36,9 @@ public static class BoardingCard
     /// front-above, never from under the counter or through the kiosk.</summary>
     public const float ConeDegrees = 70f;
 
-    /// <summary>The slot's coaching ring shows while the card's nearest point is this close, real metres: the game's
-    /// interact range (2 m from the camera, Interaction.cs:7) plus an arm's reach, so a pass opened from afar still
-    /// shows where the card goes.</summary>
-    public const float MarkDistance = 3f;
+    /// <summary>The slot's coaching plate shows while the card's nearest point is this close, real metres: near enough
+    /// that the card is on its way there, past <see cref="ArmDistance"/> so it is read before the push counts.</summary>
+    public const float MarkDistance = 0.6f;
 
     /// <summary>Default card width, metres: the narrowest at which the pass's body text meets
     /// <see cref="ReadableText.MinMenuDegrees"/> at arm's length (user decision on #275).</summary>
@@ -143,7 +142,7 @@ public sealed class CardInsert
 {
     public bool Armed { get; private set; }
 
-    /// <summary>A start spent this open of the pass: the pad's coaching ring stays off, so it never invites an
+    /// <summary>A start spent this open of the pass: the pad's coaching plate stays off, so it never invites an
     /// insert the latch would ignore.</summary>
     public bool Spent { get; private set; }
 

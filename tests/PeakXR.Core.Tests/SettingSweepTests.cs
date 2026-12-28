@@ -96,7 +96,6 @@ public class SettingSweepTests
     [InlineData("Debug", "Mode")]
     [InlineData("Sandbox", "Enabled")]
     [InlineData("Render", "IncrementalGC")]
-    [InlineData("UI", "SeenRefusals")]
     [InlineData("Guide", "PracticeOffered")]
     [InlineData("Guide", "SetupDone")]
     [InlineData("UI.HUD", "LayoutVersion")]

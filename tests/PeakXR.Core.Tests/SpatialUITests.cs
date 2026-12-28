@@ -176,43 +176,6 @@ public class SpatialMathTests
     }
 }
 
-public class LabelRevealTests
-{
-    const float Dt = 0.1f;
-
-    [Fact]
-    public void Change_ShowsForTheHoldTime()
-    {
-        var r = new LabelReveal { HoldSeconds = 1f };
-        Assert.True(r.Update(true, 90f, Dt));
-        for (int i = 0; i < 8; i++)
-            Assert.True(r.Update(false, 90f, Dt));
-        r.Update(false, 90f, Dt);
-        r.Update(false, 90f, Dt);
-        Assert.False(r.Update(false, 90f, Dt));
-    }
-
-    [Fact]
-    public void Looking_ShowsWithHysteresis()
-    {
-        var r = new LabelReveal { EnterDegrees = 20f, ExitDegrees = 30f };
-        Assert.False(r.Update(false, 25f, Dt));
-        Assert.True(r.Update(false, 15f, Dt));
-        Assert.True(r.Update(false, 25f, Dt));
-        Assert.False(r.Update(false, 35f, Dt));
-    }
-
-    [Fact]
-    public void Reset_HidesAtOnce()
-    {
-        var r = new LabelReveal();
-        r.Update(true, 0f, Dt);
-        r.Reset();
-        Assert.False(r.Visible);
-        Assert.False(r.Update(false, 90f, Dt));
-    }
-}
-
 public class StatusAlertTests
 {
     const float Dt = 0.05f;
@@ -362,63 +325,57 @@ public class ControllerLabelTests
         Assert.True(Vector3.Dot(up - down, GripFrame.Fingers) > 0f);
     }
 
-    [Fact]
-    public void Prompts_FollowTheItemHandAndTheBindingTable()
+    /// <summary>The keys <see cref="HintText.Held"/> writes: the item hand's trigger, the other trigger, a stick.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void HeldHintKeys_AreTheBindings(bool dominantLeft, bool itemInLeft)
     {
-        Assert.True(
-            ControllerLabels.ForPrompt(
-                ItemPrompt.Main,
-                true,
-                false,
-                "DominantSecondary",
-                out var l,
-                out var c
-            )
-        );
-        Assert.True(l);
-        Assert.Equal(VRControl.Trigger, c);
+        Assert.Equal((itemInLeft, VRControl.Trigger), Bound(VRAction.UsePrimary));
+        Assert.Equal((!itemInLeft, VRControl.Trigger), Bound(VRAction.UseSecondary));
+        Assert.Equal((dominantLeft, VRControl.StickUp), Bound(VRAction.ScrollForward));
 
-        ControllerLabels.ForPrompt(
-            ItemPrompt.Secondary,
-            true,
-            false,
-            "DominantSecondary",
-            out l,
-            out c
-        );
-        Assert.False(l);
-        Assert.Equal(VRControl.Trigger, c);
+        (bool, VRControl) Bound(VRAction action)
+        {
+            Assert.True(
+                ControllerLabels.ForAction(action, dominantLeft, itemInLeft, out var l, out var c)
+            );
+            return (l, c);
+        }
+    }
 
-        ControllerLabels.ForPrompt(ItemPrompt.Drop, true, false, "DominantSecondary", out l, out c);
-        Assert.False(l);
-        Assert.Equal(VRControl.Secondary, c);
+    [Theory]
+    [InlineData("TRIGGER", null, "Trigger")]
+    [InlineData("GRIP", null, "Grip")]
+    [InlineData("STICK", null, "Stick")]
+    [InlineData("STICK UP", null, "Stick up")]
+    [InlineData("STICK DN", null, "Stick down")]
+    [InlineData("MENU", null, "Menu")]
+    [InlineData("D-PAD UP", null, "D-pad up")]
+    [InlineData("D-PAD DN", null, "D-pad down")]
+    [InlineData("A", null, "A")]
+    [InlineData("B/X/Y", null, "B/X/Y")]
+    [InlineData("TRIGGER", true, "Left trigger")]
+    [InlineData("STICK DN", false, "Right stick down")]
+    [InlineData("Y", true, "Left Y")]
+    [InlineData("D-PAD UP", true, "Left D-pad up")]
+    [InlineData("B/X/Y", false, "Right B/X/Y")]
+    [InlineData(null, true, null)]
+    public void KeyCap_ReadsLikeAWord(string glyph, bool? left, string expected) =>
+        Assert.Equal(expected, ControllerLabels.KeyCap(glyph, left));
 
-        ControllerLabels.ForPrompt(
-            ItemPrompt.Throw,
-            false,
-            false,
-            "DominantSecondary",
-            out l,
-            out c
-        );
-        Assert.False(l);
-        Assert.Equal(VRControl.Grip, c);
-
-        // Scroll: the ScrollForward binding (dominant stick), shown beside the stick.
-        ControllerLabels.ForPrompt(
-            ItemPrompt.Scroll,
-            false,
-            true,
-            "DominantSecondary",
-            out l,
-            out c
-        );
-        Assert.True(l);
-        Assert.Equal(VRControl.StickClick, c);
-
-        Assert.False(
-            ControllerLabels.ForPrompt(ItemPrompt.Drop, false, false, "None", out _, out _)
-        );
+    [Fact]
+    public void KeyCap_KnowsEveryGlyph()
+    {
+        foreach (var control in Enum.GetValues<VRControl>())
+        foreach (bool left in new[] { true, false })
+        foreach (string device in new[] { null, "Steam Frame Controller" })
+        {
+            string cap = ControllerLabels.KeyCap(ControllerLabels.Glyph(control, left, device));
+            Assert.DoesNotMatch("[A-Z]{2}", cap);
+        }
     }
 
     [Fact]
@@ -443,23 +400,6 @@ public class HandLabelTests
         MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(a), Vector3.Normalize(b)), -1f, 1f))
         * 180f
         / MathF.PI;
-
-    [Fact]
-    public void StackRows_TopDownWithoutOverlap_CentredOnZero()
-    {
-        var heights = new[] { 1.2f, 0.8f, 1.6f };
-        var centres = new float[3];
-        SpatialMath.StackRows(heights, 3, 0.3f, centres);
-        Assert.True(centres[0] > centres[1] && centres[1] > centres[2]);
-        for (int i = 1; i < 3; i++)
-        {
-            float gap = (centres[i - 1] - heights[i - 1] * 0.5f) - (centres[i] + heights[i] * 0.5f);
-            TestUtil.Near(0.3f, gap, 1e-5f);
-        }
-        float top = centres[0] + heights[0] * 0.5f;
-        float bottom = centres[2] - heights[2] * 0.5f;
-        TestUtil.Near(0f, top + bottom, 1e-5f);
-    }
 
     [Theory]
     [InlineData(true)]

@@ -63,18 +63,50 @@ public class SecondGripRingTests
     }
 
     [Theory]
-    // The free, open hand by an item that takes a second hand: eligible.
-    [InlineData(true, true, false, true)]
-    // Already joined, the hand busy or a one-hand item: never.
-    [InlineData(true, true, true, false)]
-    [InlineData(true, false, false, false)]
-    [InlineData(false, true, false, false)]
+    // The free, open hand by an item that wants a second hand: eligible.
+    [InlineData(true, true, false, false, true)]
+    // Already joined, the hand taken, an item that wants none, or an item busy elsewhere: never.
+    [InlineData(true, true, true, false, false)]
+    [InlineData(true, false, false, false, false)]
+    [InlineData(false, true, false, false, false)]
+    [InlineData(true, true, false, true, false)]
     public void Eligible_OnlyForAFreeHandNotYetJoined(
-        bool takesSecondHand,
+        bool wanted,
         bool handFree,
         bool joined,
+        bool busy,
         bool eligible
-    ) => Assert.Equal(eligible, SecondGripRing.Eligible(takesSecondHand, handFree, joined));
+    ) => Assert.Equal(eligible, SecondGripRing.Eligible(wanted, handFree, joined, busy));
+
+    [Theory]
+    [InlineData("Bandages", UseGesture.Apply)]
+    [InlineData("Apple Berry Red", UseGesture.Eat)]
+    [InlineData("Torch", UseGesture.Light)]
+    [InlineData("Marshmallow", UseGesture.Eat)]
+    [InlineData("BingBong", UseGesture.Button)]
+    [InlineData("RopeSpool", UseGesture.Spool)]
+    public void OneHandUse_WantsNoSecondHand(string name, UseGesture use)
+    {
+        var handedness = ItemHoldTable.Classify(name, default).Handedness;
+        Assert.False(SecondGripRing.Wanted(handedness, use, requireTwoHands: true));
+        Assert.False(SecondGripRing.Wanted(handedness, use, requireTwoHands: false));
+    }
+
+    [Theory]
+    // Two hands needed to use it: only while the player's setting asks for them.
+    [InlineData(Handedness.TwoHanded, UseGesture.Button, true, true)]
+    [InlineData(Handedness.TwoHanded, UseGesture.Button, false, false)]
+    // Aimed: a second hand steadies it, whatever the setting.
+    [InlineData(Handedness.TwoHanded, UseGesture.Aim, true, true)]
+    [InlineData(Handedness.TwoHanded, UseGesture.Aim, false, true)]
+    [InlineData(Handedness.OptionalTwoHand, UseGesture.Aim, true, true)]
+    [InlineData(Handedness.OptionalTwoHand, UseGesture.Aim, false, true)]
+    public void Wanted_ForATwoHandedUseOrAnAimedItem(
+        Handedness handedness,
+        UseGesture use,
+        bool requireTwoHands,
+        bool wanted
+    ) => Assert.Equal(wanted, SecondGripRing.Wanted(handedness, use, requireTwoHands));
 
     [Fact]
     public void Spot_OnALineIsItsNearestPoint()

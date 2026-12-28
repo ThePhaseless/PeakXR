@@ -1,16 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Reflection;
 using BepInEx.Configuration;
-using HarmonyLib;
 using PeakXR.Core;
 using Unity.Mathematics;
 using UnityEngine;
-using Zorro.Core;
 using Zorro.Settings;
 using Zorro.Settings.DebugUI;
-using SliderCellUI = Zorro.Settings.UI.FloatSettingUI; // Zorro.Settings.DebugUI (imported above) has its own FloatSettingUI.
 
 namespace PeakXR.UI.Settings;
 
@@ -67,7 +63,7 @@ internal static class ConfigWriter
     }
 }
 
-/// <summary>bool, enum or a list of acceptable values: the game's dropdown cell.</summary>
+/// <summary>bool, enum or a list of acceptable values: buttons or a dropdown.</summary>
 internal sealed class ChoiceRow
     : Setting,
         IEnumSetting,
@@ -83,6 +79,8 @@ internal sealed class ChoiceRow
     private int heldIndex = -1;
     private Func<string> holdCaption;
 
+    /// <param name="labels">The captions; null for an on/off row. Those words are the game's own, so they are read each
+    /// time they are asked for: the row lives as long as the launch and the language can change.</param>
     /// <param name="steps">The catalog's named choices (<see cref="SettingCatalog"/>): the shown choice is the step
     /// nearest the value, so a hand-typed value between two steps still shows one.</param>
     public ChoiceRow(
@@ -111,22 +109,12 @@ internal sealed class ChoiceRow
 
     public override SettingUI GetDebugUI(ISettingHandler settingHandler) => null;
 
-    public override GameObject GetSettingUICell() =>
-        SingletonAsset<InputCellMapper>.Instance.EnumSettingCell;
+    /// <summary>Never asked for: <see cref="RowControl"/> draws the row.</summary>
+    public override GameObject GetSettingUICell() => null;
 
-    public List<string> GetUnlocalizedChoices() => labels;
+    public List<string> GetUnlocalizedChoices() => labels ?? VRTab.OnOffCaptions();
 
-    /// <summary>While held, the held choice reads the hold's caption; allocates only when the cell asks (its setup
-    /// and <see cref="ShowHold"/>).</summary>
-    public List<string> GetCustomLocalizedChoices()
-    {
-        var caption = HoldCaption;
-        if (caption == null)
-            return labels;
-        var shown = new List<string>(labels);
-        shown[heldIndex] = caption;
-        return shown;
-    }
+    public List<string> GetCustomLocalizedChoices() => GetUnlocalizedChoices();
 
     public void RegisterCustomLocalized(Action action) { }
 
@@ -167,44 +155,21 @@ internal sealed class ChoiceRow
     public ConfigEntryBase Entry => entry;
 
     /// <summary>Shows <paramref name="value"/> (in the entry's own type) read-only while <paramref name="caption"/>
-    /// returns text, the way the game shows a setting it cannot change right now (see <see cref="ShowHold"/>).</summary>
+    /// returns text, the red line on the locked row.</summary>
     public void HoldAt(object value, Func<string> caption)
     {
         heldIndex = Array.FindIndex(values, v => Equals(v, value));
         holdCaption = caption;
     }
 
-    private string HoldCaption => heldIndex >= 0 ? holdCaption?.Invoke() : null;
+    /// <summary>Why the choice is held now; null when it is not.</summary>
+    internal string HoldCaption => heldIndex >= 0 ? holdCaption?.Invoke() : null;
 
     /// <summary>The hold applies now; the saved value is kept and shows again when it ends.</summary>
     public bool Held => HoldCaption != null;
-
-    /// <summary>The hold state last drawn on a cell by <see cref="ShowHold"/>.</summary>
-    internal bool ShownHeld { get; private set; }
-
-    /// <summary>
-    /// Draws the hold on <paramref name="cell"/> in place: the game's own disabled dropdown, as SharedSettingsMenu
-    /// shows a setting it cannot change now (A/SharedSettingsMenu.cs:59-62, EnumSettingUI.cs:52-55). RefreshText
-    /// asks this row for its choices again and sets the options, which redraws the caption (EnumSettingUI.cs:85-99).
-    /// A dropdown that is not interactable opens no list, so <see cref="SetValue"/> needs no guard.
-    /// </summary>
-    public void ShowHold(SettingsUICell cell)
-    {
-        if (heldIndex < 0)
-            return;
-        var ui = cell.GetComponentInChildren<Zorro.Settings.UI.EnumSettingUI>(true);
-        var dropdown = ui != null ? ui.dropdown : null;
-        if (dropdown == null)
-            return;
-        bool held = Held;
-        ui.RefreshText();
-        dropdown.SetValueWithoutNotify(GetValue());
-        dropdown.interactable = !held;
-        ShownHeld = held;
-    }
 }
 
-/// <summary>Number with an acceptable range: the game's slider cell. Integers snap to whole values.</summary>
+/// <summary>Number with an acceptable range: a bar with steps. Integers snap to whole values.</summary>
 internal sealed class SliderRow : FloatSetting, IExposedSetting, IConfigRow
 {
     private readonly ConfigEntryBase entry;
@@ -269,34 +234,7 @@ internal sealed class SliderRow : FloatSetting, IExposedSetting, IConfigRow
     public ConfigEntryBase Entry => entry;
 }
 
-/// <summary>
-/// Since 3.1.0 the game's slider cell writes its text through FloatSettingUI.GetFormattedString
-/// (Zorro.Settings.UI, FloatSettingUI.cs:78-89, private; called at :25, :47, :55, :65, :74) instead of
-/// FloatSetting.Expose, rounding every value to a whole number. A PeakXR row keeps its own format. Absent before
-/// 3.1.0, where Expose still runs: Prepare skips it so ui.settings still installs there.
-/// </summary>
-[HarmonyPatch]
-internal static class SliderTextPatch
-{
-    /// <summary>The patched method, or null on a game without it (read by UISettingsFeature's install log).</summary>
-    internal static MethodBase Target;
-
-    private static bool Prepare()
-    {
-        Target = AccessTools.Method(typeof(SliderCellUI), "GetFormattedString", [typeof(float)]);
-        return Target != null;
-    }
-
-    private static MethodBase TargetMethod() => Target;
-
-    private static void Postfix(float value, Setting ____listeningSetting, ref string __result)
-    {
-        if (____listeningSetting is SliderRow row)
-            __result = row.Expose(value);
-    }
-}
-
-/// <summary>Anything else the config can parse from text: the game's text field cell.</summary>
+/// <summary>Anything else the config can parse from text: a text box.</summary>
 internal sealed class TextRow : StringSetting, IExposedSetting, IConfigRow
 {
     private readonly ConfigEntryBase entry;
@@ -344,35 +282,29 @@ internal sealed class TextRow : StringSetting, IExposedSetting, IConfigRow
 
     public string GetCategory() => VRTab.CategoryName;
 
-    public void Refresh() => Value = Read();
+    public void Refresh()
+    {
+        Value = Read();
+        OnSettingChangedExternal();
+    }
 
     public ConfigEntryBase Entry => entry;
 
-    /// <summary>
-    /// The game exposes no text setting, so its build may ship without a text cell; then the value shows read-only.
-    /// shortcut: no VR text editing for these rows, upgrade by wiring the VR keyboard to a custom cell.
-    /// </summary>
-    public override GameObject GetSettingUICell()
-    {
-        var cell = SingletonAsset<InputCellMapper>.Instance.StringSettingCell;
-        return cell != null ? cell : InfoCell.Template;
-    }
+    public override GameObject GetSettingUICell() => null;
 }
 
-/// <summary>Read-only row: a section header or a compatibility line.</summary>
+/// <summary>Read-only row: a line of the compatibility report.</summary>
 internal sealed class InfoRow : Setting, IExposedSetting
 {
     public readonly string NameKey;
     public readonly string Text;
     public readonly Color Color;
-    public readonly bool IsHeader;
 
-    public InfoRow(string nameKey, string text, Color color, bool isHeader)
+    public InfoRow(string nameKey, string text, Color color)
     {
         NameKey = nameKey;
         Text = text;
         Color = color;
-        IsHeader = isHeader;
     }
 
     public override void Load(ISettingsSaveLoad loader) { }
@@ -386,45 +318,9 @@ internal sealed class InfoRow : Setting, IExposedSetting
 
     public override SettingUI GetDebugUI(ISettingHandler settingHandler) => null;
 
-    public override GameObject GetSettingUICell() => InfoCell.Template;
+    public override GameObject GetSettingUICell() => null;
 
     public string GetDisplayName() => NameKey;
 
     public string GetCategory() => VRTab.CategoryName;
-}
-
-/// <summary>
-/// The game's dropdown cell draws grey text on a cream box, about 1.7:1. On our <see cref="ChoiceRow"/> cells only,
-/// the caption and the open list's item text turn black or white, whichever reaches 4.5:1 on its own box
-/// (<see cref="Contrast.TextFor"/>). The list is cloned from this cell's template each time it opens, so the
-/// template's item text is the one to change. Boxes are read as their tint times the normal state colour (the
-/// sprites are plain white).
-/// </summary>
-internal static class DropdownContrast
-{
-    public static void Apply(SettingsUICell cell)
-    {
-        var ui = cell.GetComponentInChildren<Zorro.Settings.UI.EnumSettingUI>(true);
-        var dropdown = ui != null ? ui.dropdown : null;
-        if (dropdown == null)
-            return;
-        if (dropdown.captionText != null && dropdown.targetGraphic != null)
-            Fit(dropdown.captionText, dropdown.targetGraphic.color * dropdown.colors.normalColor);
-        if (dropdown.itemText == null)
-            return;
-        var item = dropdown.itemText.GetComponentInParent<UnityEngine.UI.Toggle>(true);
-        if (item != null && item.targetGraphic != null)
-            Fit(dropdown.itemText, item.targetGraphic.color * item.colors.normalColor);
-        else if (
-            dropdown.template != null
-            && dropdown.template.TryGetComponent<UnityEngine.UI.Image>(out var list)
-        )
-            Fit(dropdown.itemText, list.color);
-    }
-
-    private static void Fit(TMPro.TMP_Text text, Color box)
-    {
-        var c = Contrast.TextFor(new System.Numerics.Vector3(box.r, box.g, box.b));
-        text.color = new Color(c.X, c.Y, c.Z, text.color.a);
-    }
 }

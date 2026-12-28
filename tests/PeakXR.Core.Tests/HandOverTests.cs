@@ -830,6 +830,7 @@ public class HandOverTests
             held: true,
             aimed: false,
             offered: true,
+            shown: false,
             triggerDown: false,
             handStill: true,
             onOwnSlot: true,
@@ -843,6 +844,7 @@ public class HandOverTests
             held: false,
             aimed: true,
             offered: false,
+            shown: false,
             triggerDown: false,
             handStill: false,
             onOwnSlot: false,
@@ -867,5 +869,28 @@ public class HandOverTests
         Assert.Contains("refused 1 time(s) (dwell 1, squeeze 0)", line, StringComparison.Ordinal);
         Assert.False(v.Open);
         Assert.Contains("0.00 s, 0.00 s in the zone", v.End(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AVisitsLineCountsTheRingOnlyWhileItsPlateShowed()
+    {
+        // A second of food at rest beside a friend, no plate; then held out for half a second, with one.
+        var v = new HandOverVisit();
+        foreach (var (shown, seconds) in new[] { (false, 1f), (true, 0.5f) })
+            v.Note(
+                HandOverState.Hint,
+                held: true,
+                aimed: false,
+                offered: shown,
+                shown: shown,
+                triggerDown: false,
+                handStill: true,
+                onOwnSlot: false,
+                0f,
+                0f,
+                0.2f,
+                seconds
+            );
+        Assert.Contains("said: ring 0.50 s", v.End(), StringComparison.Ordinal);
     }
 }

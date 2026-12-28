@@ -4832,8 +4832,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.449 (issue #78): with empty hands, the dominant hand open at the wall shows the climb ring; pulling its
-    /// trigger climbs nothing (decision #31), and instead of silence the hand gets the light "Grip to climb" coaching
-    /// ring (Coach with the hint at the ring: one tick, no bell).
+    /// trigger climbs nothing (decision #31), and instead of silence the hold gets the light "Climb / [Grip]" coaching
+    /// plate (Coach: one tick, no bell).
     /// </summary>
     IEnumerator TriggerAtRingStep()
     {
@@ -4881,6 +4881,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return ExpectCue(left, DenyReason.Coach, mark, within: 0.5f);
+        var slot = left ? HintSlot.CoachLeft : HintSlot.CoachRight;
+        if (stepOk)
+            yield return PlateReads(slot, HintText.ClimbWithGrip);
+        if (stepOk && HintPlates.TryView(slot, out var plate))
+        {
+            float gap = Vector3.Distance(plate.Anchor, hold);
+            if (gap > 0.1f)
+                Fail(F($"the plate is about a spot {gap:0.00} m from the hold"));
+        }
         if (stepOk)
             Note("no climb; " + cueNote);
         yield return LetGoAll(c);

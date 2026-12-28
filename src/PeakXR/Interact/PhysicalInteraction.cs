@@ -2240,7 +2240,7 @@ internal static class PhysicalInteraction
                 t.position,
                 DenyReason.HappenedHere,
                 default,
-                "Pockets full: swapped into your hand"
+                HintText.PocketsFullSwapped
             )
         )
             return;
@@ -2834,7 +2834,8 @@ internal static class PhysicalInteraction
     private static float twoHandsAskedAt = float.NegativeInfinity;
 
     /// <summary>
-    /// The free hand near a held item it can join: the small teal ring where that hand would close, with its label
+    /// The free hand near a held item that wants it (<see cref="SecondGripRing.Wanted"/>) and is not busy
+    /// (<see cref="HeldItemBusy"/>): the small teal ring where that hand would close, with its plate
     /// (Core <see cref="SecondGripRing"/>; #447), at the point <see cref="SecondGripSpot"/> gives
     /// (ItemHoldInfo.SecondSpotWorld, the SecondSpotHold rule; a single point on most items). Shown within 0.35 m,
     /// kept to 0.40 m, faded in and out; gone while that hand grips, climbs or is claimed, and once it joins. No line,
@@ -2842,7 +2843,7 @@ internal static class PhysicalInteraction
     /// anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
     /// (the pause menu, a wheel: <paramref name="active"/> false, Character.CanDoInput, Character.cs:1754) or the
     /// menu laser hides it at once. Right after a refused two-handed use the ring shows at full whatever the
-    /// distance; an item with no second grip gets a coaching ring on it instead, both for the refusal's fade.
+    /// distance; an item with no second grip gets the same plate over it instead, both for the refusal's fade.
     /// </summary>
     private static void SecondGripCue(Character c, VRRig rig, bool active)
     {
@@ -2862,10 +2863,14 @@ internal static class PhysicalInteraction
             return;
         }
         var hand = SecondGripProbe(free.Left, t);
+        bool needsTwo = InteractConfig.Instance.RequireTwoHands;
+        string text = HintText.SecondHand(
+            ItemHoldTable.CanUse(Hold.Profile.Handedness, false, needsTwo)
+        );
         if (!SecondGripSpot(hand, out var spot))
         {
-            if (asked && Affordance.Hints)
-                Affordance.Mark(free.Left, item.Center(), DenyHint.On(item.transform));
+            if (asked)
+                Affordance.Mark(free.Left, item.Center(), DenyHint.On(item.transform), text);
             GripRing.Reset();
             return;
         }
@@ -2873,19 +2878,49 @@ internal static class PhysicalInteraction
             VRInput.Hand(free.Left).Tracked
             && !free.Grip.Held
             && free.Action == GripPressAction.None;
-        bool takes = ItemHoldTable.AcceptsSecondHand(
-            Hold.Profile.Handedness,
-            BothHandsInGame(c, item),
-            item is Backpack
-        );
+        bool wanted =
+            SecondGripRing.Wanted(
+                Hold.Profile.Handedness,
+                Physical.ItemGestures.UseOf(item),
+                needsTwo
+            )
+            && ItemHoldTable.AcceptsSecondHand(
+                Hold.Profile.Handedness,
+                BothHandsInGame(c, item),
+                item is Backpack
+            );
         float alpha = GripRing.Step(
             Affordance.Hints
-                && (asked || SecondGripRing.Eligible(takes, handFree, LocalHold.TwoHand)),
+                && (
+                    asked
+                    || SecondGripRing.Eligible(
+                        wanted,
+                        handFree,
+                        LocalHold.TwoHand,
+                        wanted && HeldItemBusy(c, item)
+                    )
+                ),
             asked ? 0f : Vector3.Distance(hand, spot),
             Time.unscaledDeltaTime
         );
         if (alpha > 0f)
-            AffordanceRuntime.GripRing(free.Left, spot, alpha, SecondGripRing.Label);
+            AffordanceRuntime.GripRing(free.Left, spot, alpha, text);
+    }
+
+    /// <summary>The held item is in use, or held where it does something else: over a campfire, at a slot or a wheel
+    /// slice that takes it, at a friend. No time to ask for the other hand.</summary>
+    private static bool HeldItemBusy(Character c, Item item)
+    {
+        var interaction = Interaction.instance;
+        return item.isUsingPrimary
+            || item.isUsingSecondary
+            || item.progress > 0f
+            || Physical.FireGestures.InCookColumn(item.Center())
+            || (interaction != null && interaction.currentHeldInteractible is Campfire)
+            // Includes a wheel slice (PackPanel.WouldPut).
+            || Inventory.BodyInventory.Instance.TakesHeld(c, LocalHold.ItemInLeftHand)
+            || Social.SocialHands.Instance.FeedState != HandOverState.None
+            || Social.SocialHands.Instance.OffersFood;
     }
 
     /// <summary>A two-handed item counts as held in both hands: the free hand joined it.</summary>
@@ -4717,7 +4752,7 @@ internal static class PhysicalInteraction
                 && !Physical.ItemGestures.TriggerRefused(c.data.currentItem)
             )
                 Affordance.Cancel(hand.Left);
-            // The empty trigger climbs nothing (#78, below): reaching for a hold, it says the grip climbs.
+            // The empty trigger climbs nothing (#78, below): reaching for a hold, the hold says the grip climbs.
             if (
                 hand.Use.Pressed
                 && !holding
@@ -4725,14 +4760,16 @@ internal static class PhysicalInteraction
                 && Climb.ClimbHover.Shown(hand.Left)
                 && rig.Hand(hand.Left) != null
             )
+            {
+                var ring = Climb.ClimbHover.Position(hand.Left);
                 Affordance.Inform(
                     hand.Left,
-                    rig.Hand(hand.Left).position,
+                    ring,
                     DenyReason.Coach,
-                    DenyHint.At(Climb.ClimbHover.Position(hand.Left)),
-                    "Grip to climb",
-                    forceText: true
+                    DenyHint.At(ring),
+                    HintText.ClimbWithGrip
                 );
+            }
             if (hand.Use.ClimbPress && holding && c.data.climbingSpikeCount <= 0)
                 Affordance.DenyAtHand(
                     hand.Left,

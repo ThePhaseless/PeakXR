@@ -29,8 +29,8 @@ internal sealed partial class SelfTestRunner
     /// wide. The main page's text (em height) has a median of 1.30 to 1.42 degrees, its smallest at least 1.28; the
     /// accolades page, plain and with its first and last badge's popup open, shows no text under
     /// <see cref="LeastTextDegrees"/>. Texts the game's layout has no room for (the controls page, the player cards)
-    /// are named in the note and must be no smaller than the game draws them. The settings page's text is
-    /// noted, not judged. Then, with <c>UI.MenuFollow</c> LazyFollow, a scripted head sways +-10 degrees for 2 s (the
+    /// are named in the note and must be no smaller than the game draws them. The settings page's text has the
+    /// same floor. Then, with <c>UI.MenuFollow</c> LazyFollow, a scripted head sways +-10 degrees for 2 s (the
     /// menu must not move) and turns 60 degrees: the menu must be back in front within
     /// <see cref="LazyFollow.CatchUpBudget"/>.
     /// </summary>
@@ -111,8 +111,7 @@ internal sealed partial class SelfTestRunner
 
         handler.TransistionToPage<PauseMenuSettingsMenuPage>();
         yield return Wait(1f);
-        // shortcut: no text floor on the settings pages, whose text the settings layout owns; judge it with #463.
-        bad ??= JudgeText(root, eye, "settings", 0f, notes, out _);
+        bad ??= JudgeText(root, eye, "settings", LeastTextDegrees, notes, out _);
 
         if (UIWorldFeature.Settings.MenuFollow.Value != MenuFollowMode.LazyFollow)
             notes.Add("follow not checked: UI.MenuFollow is Fixed");
@@ -200,7 +199,7 @@ internal sealed partial class SelfTestRunner
         foreach (var text in root.GetComponentsInChildren<TMPro.TMP_Text>())
         {
             var cr = text.canvasRenderer;
-            // Only what is drawn, as vr.223 reads the VR tab.
+            // Only what is drawn, as vr.223 reads the settings.
             if (
                 !text.isActiveAndEnabled
                 || string.IsNullOrWhiteSpace(text.text)
@@ -209,6 +208,8 @@ internal sealed partial class SelfTestRunner
                 || text.textInfo == null
                 || text.textInfo.characterCount == 0
                 || text.rectTransform.rect.width * text.rectTransform.rect.height < 1f
+                // The letter an icon shows until the game has loaded its sprite: a picture, not text to read.
+                || text.GetComponentInParent<UI.Common.LookIcon>() != null
             )
                 continue;
             float deg = ReadableText.Degrees(
@@ -319,10 +320,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.222: <see cref="BackplateCheck"/> at the default <c>UI.MenuWidth</c> and <c>UI.MenuDistance</c>, the plate
-    /// under <see cref="MenuPlateDegrees"/> on the VR tab and on the Compatibility page; then the player's own settings:
-    /// a width of 1.6 m applies to the open menu, a distance of 2.4 m the next time it opens, and with both back the
-    /// plate has its first span again. Each span must be what the page's pixels give at those settings.
+    /// vr.222: <see cref="BackplateCheck"/> at the default <c>UI.MenuWidth</c> and <c>UI.MenuDistance</c>, the main page's
+    /// plate under <see cref="MenuPlateDegrees"/>; then the player's own settings: a width of 1.6 m applies to the open
+    /// menu, a distance of 2.4 m the next time it opens, and with both back the plate has its first span again. Each span
+    /// must be what the page's pixels give at those settings. The settings page has no menu plate, only its own, which is
+    /// opaque, and stays under the same width at each of them.
     /// </summary>
     IEnumerator MenuSizeCheck() => PanelsOff(MenuSizeBody());
 
@@ -341,19 +343,16 @@ internal sealed partial class SelfTestRunner
             if (!stepOk || stepSkip != null)
                 yield break;
             var notes = new List<string> { stepNote };
+            var fails = new List<string>();
             var root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
             string sizes = $"{baseWidth:0.0} m wide at {baseDistance:0.0} m";
-            string bad = JudgeSpan(root, $"VR tab, {sizes}", baseWidth, baseDistance, notes);
-            string group = VRTab.Group;
-            VRTabGrid.Select(vrTabMenu, VRTab.CompatGroup);
-            // Past the page's settle and one slow re-measure (0.5 s).
-            yield return Wait(1f);
-            bad ??= JudgeSpan(root, $"Compatibility, {sizes}", baseWidth, baseDistance, notes);
-            VRTabGrid.Select(vrTabMenu, group);
+            Add(JudgeSpan(root, $"main page, {sizes}", baseWidth, baseDistance, notes));
+            yield return SettingsSpan(sizes, fails, notes);
 
             cfg.MenuWidth.Value = 1.6f;
             yield return Wait(1.5f);
-            bad ??= JudgeSpan(root, "width set to 1.6 m", 1.6f, baseDistance, notes);
+            Add(JudgeSpan(root, "width set to 1.6 m", 1.6f, baseDistance, notes));
+            yield return SettingsSpan("width set to 1.6 m", fails, notes);
             cfg.MenuWidth.Value = baseWidth;
 
             foreach (float metres in new[] { 2.4f, baseDistance })
@@ -368,7 +367,7 @@ internal sealed partial class SelfTestRunner
                 if (!stepOk)
                     yield break;
                 cfg.MenuDistance.Value = metres;
-                yield return OpenVRTab();
+                yield return OpenPauseMenu();
                 if (!stepOk)
                     yield break;
                 root = RootCanvasOf(FindAnyObjectByType<PauseMenuHandler>());
@@ -378,17 +377,64 @@ internal sealed partial class SelfTestRunner
                     "the reopened menu did not settle"
                 );
                 yield return Wait(0.6f);
-                bad ??= JudgeSpan(root, $"reopened at {metres:0.0} m", baseWidth, metres, notes);
+                Add(JudgeSpan(root, $"reopened at {metres:0.0} m", baseWidth, metres, notes));
+                yield return SettingsSpan($"reopened at {metres:0.0} m", fails, notes);
             }
-            stepNote = string.Join("; ", notes);
-            if (bad != null)
-                Fail(bad + "; " + stepNote);
+            Conclude(fails, notes);
+
+            void Add(string bad)
+            {
+                if (bad != null)
+                    fails.Add(bad);
+            }
         }
         finally
         {
             cfg.MenuWidth.Value = width;
             cfg.MenuDistance.Value = distance;
         }
+    }
+
+    /// <summary>From the pause menu's main page to the settings and back: no menu plate behind them, and the window under
+    /// <see cref="MenuPlateDegrees"/> wide.</summary>
+    static IEnumerator SettingsSpan(string what, List<string> fails, List<string> notes)
+    {
+        var handler = FindAnyObjectByType<PauseMenuHandler>();
+        var page = handler.TransistionToPage<PauseMenuSettingsMenuPage>();
+        // Past the page's settle and one slow re-measure (0.5 s).
+        yield return Wait(1.2f);
+        var menu = page != null ? page.sharedSettingsMenu : null;
+        if (SettingsWindow.On(menu) is not { } window)
+            fails.Add($"{what}: the settings window is not on show");
+        else
+        {
+            if (
+                WorldCanvases.TryBackplate(
+                    RootCanvasOf(handler),
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                )
+            )
+                fails.Add($"{what}: the settings page has a menu plate");
+            var corners = new Vector3[4];
+            window.Plate.rectTransform.GetWorldCorners(corners);
+            var eye = VRRig.Instance.Head.position;
+            float span = Vector3.Angle(
+                (corners[0] + corners[1]) / 2f - eye,
+                (corners[2] + corners[3]) / 2f - eye
+            );
+            notes.Add($"{what}: settings {span:0.0} deg wide");
+            if (span >= MenuPlateDegrees)
+                fails.Add(
+                    $"{what}: the settings span {span:0.0} deg, not under {MenuPlateDegrees:0}"
+                );
+        }
+        handler.TransistionToPage<PauseMenuMainPage>();
+        yield return Wait(1.2f);
     }
 
     /// <summary>The menu plate looks as wide as its pixels do on a menu <paramref name="width"/> metres wide,

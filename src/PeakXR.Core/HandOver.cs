@@ -110,12 +110,15 @@ public sealed class HandOverVisit
 
     /// <summary>One frame of the visit, with the arguments <see cref="HandOver.Update"/> got and its answer.</summary>
     /// <param name="offered">The item is held out to them, not at rest beside them (<see cref="HandOver.HeldOut"/>).</param>
+    /// <param name="shown">The friend's plate showed (<see cref="FriendHint"/>): the line's "ring" counts it while the
+    /// trigger is up.</param>
     /// <param name="gap">The item's nearest point from their mouth or chest (m).</param>
     public void Note(
         HandOverState state,
         bool held,
         bool aimed,
         bool offered,
+        bool shown,
         bool triggerDown,
         bool handStill,
         bool onOwnSlot,
@@ -136,7 +139,7 @@ public sealed class HandOverVisit
         notOffered += offered ? 0f : dt;
         ownSlot += onOwnSlot ? dt : 0f;
         trigger += triggerDown ? dt : 0f;
-        ring += state == HandOverState.Hint ? dt : 0f;
+        ring += shown && state == HandOverState.Hint ? dt : 0f;
         standing += state == HandOverState.Refused ? dt : 0f;
         refusals += state == HandOverState.Refuse ? 1 : 0;
         dwellRefusals += refusedBy == HandOverRefusal.Dwell ? 1 : 0;
@@ -273,7 +276,7 @@ public sealed class HandOver
     public float Grace = 0.4f;
 
     /// <summary>The hold never applies the item, only a trigger does: it kills whoever it is used on (the ritual dagger), or
-    /// does something of its own on the trigger (a balloon, a compass). It still rings, and a friend who cannot take it is
+    /// does something of its own on the trigger (a balloon, a compass). Its plate still shows, and a friend who cannot take it is
     /// still refused on the dwell.</summary>
     public bool SqueezeOnly;
 
@@ -450,7 +453,7 @@ public sealed class HandOver
         return HandOverState.Refuse;
     }
 
-    /// <summary>How full the ring at the spot is (0 to 1): the hold and the game's cast as one, or the cast alone for the
+    /// <summary>How full the bar on the friend's plate is (0 to 1): the hold and the game's cast as one, or the cast alone for the
     /// trigger. It never falls while the use runs.</summary>
     /// <param name="cast">The game's cast so far, 0 to 1.</param>
     /// <param name="castSeconds">How long that cast takes.</param>

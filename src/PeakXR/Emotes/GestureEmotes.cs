@@ -57,8 +57,6 @@ internal sealed class GestureEmotes : MonoBehaviour
     /// held. Times the "touch and lift thumb" coach (<see cref="EmoteGestures.ThumbCoach"/>, #146).</summary>
     private static readonly float[] poseAt = { float.NegativeInfinity, float.NegativeInfinity };
 
-    private const string CoachText = "Touch and lift thumb";
-
     /// <summary>
     /// This empty hand's grip may be the thumbs-up's fist, not a grab (interact.physical, #82): gestures are tracked,
     /// nothing is held, the hand is out in front and short of a reach (<see cref="EmoteGestures.ThumbOutFront"/>) and the thumb is lifted
@@ -293,7 +291,7 @@ internal sealed class GestureEmotes : MonoBehaviour
         );
     }
 
-    /// <summary>A teal "touch and lift thumb" ring on a hand whose thumbs-up pose is held past its dwell with the
+    /// <summary>"Thumbs up" and how, on a hand whose thumbs-up pose is held past its dwell with the
     /// thumb long off, and no emote fired on this lift (<see cref="EmoteGestures.ThumbCoach"/>, #146).</summary>
     private static void Coach(bool left, bool posed, float dwell, Vector3 handPos)
     {
@@ -314,7 +312,7 @@ internal sealed class GestureEmotes : MonoBehaviour
                 tookAt[i] > thumbOnAt[i]
             )
         )
-            Affordance.Mark(left, handPos, DenyHint.At(handPos), CoachText);
+            Affordance.Mark(left, handPos, DenyHint.At(handPos), HintText.ThumbsUp);
     }
 
     private static void NoteThumb(bool left)

@@ -72,19 +72,6 @@ public class DenyCueTests
         Assert.Equal(0f, DenyFade.Alpha(cap + DenyFade.Out + 0.01f, cap));
     }
 
-    [Theory]
-    [InlineData(0.2f, 1.2f, 0.35f)]
-    [InlineData(0f, 1.45f, 0.15f)] // hand right under the eye
-    [InlineData(-0.3f, 0.9f, 0.1f)]
-    public void HandAnchor_ClearsTheHandAndKeepsAComfortableFocus(float x, float y, float z)
-    {
-        var hand = new Vector3(x, y, z);
-        var a = CueLayout.HandAnchor(hand, Eye);
-        Assert.True(a.Y > hand.Y + 0.04f, $"anchor {a} not above hand {hand}");
-        Assert.True(Vector3.Distance(a, hand) < 0.25f, $"anchor {a} strays from hand {hand}");
-        Assert.True(Vector3.Distance(a, Eye) >= CueLayout.MinEyeDistance - 1e-4f);
-    }
-
     [Fact]
     public void Readable_NeedsSizeAndToBeNearTheAction()
     {

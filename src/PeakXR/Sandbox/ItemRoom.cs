@@ -267,7 +267,7 @@ internal sealed class ItemRoom : MonoBehaviour
     private static void Refuse(Vector3 at, bool left, DenyReason reason, string why)
     {
         SandboxActions.Say(why);
-        if (!Affordance.DenyKept(left, at, reason, default, why))
+        if (!Affordance.DenyKept(left, at, reason, default, "Item room\n" + why))
         {
             CueAudio.Play(CueSound.Refused, at, 1f);
             UIHaptics.Play(left, HapticVocabulary.Tick);
@@ -656,15 +656,14 @@ internal sealed class ItemRoom : MonoBehaviour
         if (away > 1f || !plan.Fits)
         {
             var note = plan.Fits
-                ? $"Item room set up {away:0} m away: follow the bell to the marked spot"
-                : "Item room: not quite enough open floor here, some tables touch walls";
+                ? $"Item room\nSet up {away:0} m away: follow the bell to the marked spot"
+                : "Item room\nNot quite enough open floor here, some tables touch walls";
             Affordance.Inform(
                 VRInput.LeftHanded,
                 head + forward * 0.6f,
                 DenyReason.HappenedHere,
                 DenyHint.At(start),
-                note,
-                forceText: true
+                note
             );
             RoomNotice.Show(note);
         }

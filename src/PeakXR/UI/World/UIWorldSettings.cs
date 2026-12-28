@@ -184,20 +184,20 @@ internal sealed class UIWorldSettings
                 ui,
                 "MenuBackplate",
                 true,
-                "A dark rounded plate behind each menu, sized to what it holds, keeps text readable over snow or sky."
+                "A dark plate behind the pause menu and other game menus keeps text readable; the settings have their own."
             ),
             MenuBackplateAdaptive = cfg.Bind(
                 ui,
                 "MenuBackplateAdaptive",
                 true,
-                "Fit the menu plate to what is behind it, so text keeps the same contrast over bright snow and dark rock."
+                "Fits the plate behind game menus to the view, so text keeps its contrast over bright snow and dark rock."
             ),
             MenuBackplateOpacity = cfg.Bind(
                 ui,
                 "MenuBackplateOpacity",
                 MenuBackplateMath.DefaultOpacity,
                 Range(
-                    "How opaque the menu plate is; with the adaptive plate, the most it gets.",
+                    "How opaque the plate behind game menus is; with the adaptive plate, the most it gets.",
                     0.5f,
                     1f
                 )

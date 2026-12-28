@@ -352,7 +352,7 @@ internal sealed class PackPanel : IGripExtension
         {
             LastRefusal = DenyReason.Occupied;
             // Kept: the finished cast opened nothing (vanilla's wheel is skipped).
-            Affordance.DenyKeptAtHand(left, DenyReason.Occupied);
+            Affordance.DenyKeptAtHand(left, DenyReason.Occupied, default, HintText.PackInTheirHand);
             return;
         }
         forcedPick = new Pick
@@ -1127,10 +1127,11 @@ internal sealed class PackPanel : IGripExtension
     private void Refuse(bool left, PackPanelState p, int row, DenyReason why)
     {
         LastRefusal = why;
+        string text = why == DenyReason.WrongAngle ? HintText.PackFromBehind : null;
         if (p != null && p.Open && row >= 0 && row < p.Rows)
-            Affordance.DenyKept(left, p.RowWorld(row), why);
+            Affordance.DenyKept(left, p.RowWorld(row), why, default, text);
         else
-            Affordance.DenyKeptAtHand(left, why);
+            Affordance.DenyKeptAtHand(left, why, default, text);
     }
 
     // ------------------------------------------------------------------ pointing

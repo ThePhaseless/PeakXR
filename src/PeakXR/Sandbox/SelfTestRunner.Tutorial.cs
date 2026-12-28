@@ -1,21 +1,23 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using BepInEx.Configuration;
 using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Interact.Physical;
-using PeakXR.Render;
+using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
 using PeakXR.UI.Guide;
+using PeakXR.UI.HandWidgets;
 using PeakXR.UI.Settings;
 using PeakXR.UI.Spatial;
-using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XRInput;
 using UnityEngine;
+using Zorro.Settings;
 using Zorro.UI;
 
 namespace PeakXR.Sandbox;
@@ -41,7 +43,7 @@ internal sealed partial class SelfTestRunner
             }
             yield break;
         }
-        yield return VRStep("vr.30-guide", 95f, GuideStep());
+        yield return VRStep("vr.30-guide", 150f, GuideStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
         // Both do nothing after a step that ended by itself.
         MsaaLockRestore();
@@ -74,6 +76,8 @@ internal sealed partial class SelfTestRunner
         yield return HandsRelease();
         EndHands();
         GuideRows.ComfortFirst = false;
+        TestTabRestore();
+        GamepadSchemeRestore();
         if (PracticeRun.Current != null)
         {
             PracticeRun.Current.Stop();
@@ -98,7 +102,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
     }
 
-    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218), the VR tab on its Practice page, and
+    /// <summary>vr.30: the title's settings (MainMenuMainPage.cs:218) at Practice, its demos opened by their button, and
     /// the Grab and Climb demos each played for a loop beside their row with their cue sounds. Each row is scrolled to
     /// the top of the view first, as a player must before pointing at it: Climb sits under the fold at the title. While
     /// the Grab demo closes its grip, the grip on the player's own controller model lights (#466). Then the settings
@@ -113,15 +117,19 @@ internal sealed partial class SelfTestRunner
         yield return OpenTitleGuide();
         if (!stepOk)
             yield break;
-        // OpenTitleGuide opened the guide's own page, which lists every demo.
         if (GuideRowOf(GuideAction.Practice, GuideTopic.Count) == null)
         {
-            Fail("no VR Guide rows in the VR tab");
+            Fail("no Practice row in the settings");
             yield break;
         }
 
         var fails = new List<string>();
         var notes = new List<string>();
+        if (GuideRowOf(GuideAction.Demo, GuideTopic.Grab) != null)
+            fails.Add("the demos are listed before their button is clicked");
+        ClickHeading(GuideRows.Menu, SettingCatalog.GuidePage, fails);
+        yield return Wait(FillSeconds);
+        yield return AllBuilt(GuideRows.Menu);
         foreach (var topic in new[] { GuideTopic.Grab, GuideTopic.Climb })
         {
             var row = GuideRowOf(GuideAction.Demo, topic);
@@ -130,20 +138,11 @@ internal sealed partial class SelfTestRunner
                 fails.Add($"no {topic} row");
                 continue;
             }
-            var view = PageScroll(GuideRows.Menu);
-            if (view != null)
-            {
-                var rows = view.content;
-                rows.anchoredPosition = new Vector2(
-                    rows.anchoredPosition.x,
-                    VRTabColumn.ClampScroll(
-                        -((RectTransform)row.Cell.transform).anchoredPosition.y,
-                        rows.rect.height,
-                        view.viewport.rect.height
-                    )
-                );
-            }
-            GuideRows.Click(row);
+            var list = SettingsWindow.On(GuideRows.Menu).List;
+            list.ScrollTo(list.ItemOf(row.Cell.gameObject));
+            yield return Frames(2);
+            // From the button itself, as a click does.
+            row.Cell.GetComponentInChildren<UnityEngine.UI.Button>().onClick.Invoke();
             yield return Wait(GuideTable.Get(topic).Loop + 0.3f);
             var stage = GuideStage.Instance;
             var demo = stage != null ? stage.Demo : null;
@@ -154,13 +153,8 @@ internal sealed partial class SelfTestRunner
                 );
                 continue;
             }
-            // The ghost stands 0.3 m past the row's outer edge, 0.15 m up and 0.08 m toward you (GuideStage.Place).
-            VRTabGrid.RowOuterEdge(
-                (RectTransform)row.Cell.transform,
-                edgeCorners,
-                out var edge,
-                out _
-            );
+            // The ghost stands 0.3 m past the window's edge at the row, 0.15 m up and 0.08 m toward you (GuideStage.Place).
+            SettingsWindow.RowOuterEdge(row.Cell, edgeCorners, out var edge, out _);
             float d = Vector3.Distance(demo.Root.position, edge);
             notes.Add(
                 $"{topic}: {demo.SoundsPlayed} cue sounds, {d:0.00} m past its row's edge, {DemoInView(demo, topic, fails)}"
@@ -178,14 +172,6 @@ internal sealed partial class SelfTestRunner
                 yield return GuideLightsController(fails, notes);
         }
         yield return TitleSettings(GuideRows.Menu, fails, notes);
-        // Back to the page's top, so vr.31 finds the guide page as it opened.
-        var scrolled = PageScroll(GuideRows.Menu);
-        if (scrolled != null)
-            scrolled.content.anchoredPosition = new Vector2(
-                scrolled.content.anchoredPosition.x,
-                0f
-            );
-        VRTab.Nav.Scroll = 0f;
         Conclude(fails, notes);
     }
 
@@ -201,116 +187,283 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.30: the title's settings window. Every page of the VR tab meets the text floor with nothing cut, Graphics with
-    /// the longest choice it can show (MSAA held by foveation); so does the longest game tab. Then the game in German (the
-    /// SETTINGS title gives its room to the tab names), Ukrainian (the widest names: smaller, not cut) and Korean (the
-    /// tallest font: no label or value blank). The languages are only set, never laid out by the step, so this is also the
-    /// check that the page follows a language change. Ends in the old language on the guide's page.
+    /// vr.30: the title's settings window, which is as wide as the title's canvas and lower than the pause menu's. Every
+    /// section meets the text floor with nothing cut. Then the languages (<see cref="TitleLanguages"/>) and a section list
+    /// with one tab more than the game has (<see cref="LongSections"/>). Ends in the old language with the demos closed.
     /// </summary>
     IEnumerator TitleSettings(SharedSettingsMenu menu, List<string> fails, List<string> notes)
     {
-        // The idle hands point ahead: a laser on a control would hold the page's layout and show a hint.
+        // The idle hands point ahead: a laser on a control would hold the window's layout.
         yield return HandsAside();
-        var check = new WindowCheck { Menu = menu };
-        var tabs = UISettingsFeature.TabsRef(menu);
-        // Leaving the setup page marks the setup done.
-        setupSaved.Clear();
-        if (GuideFeature.SetupDone is { } done)
-            setupSaved.Add((done, done.GetSerializedValue()));
-        foreach (var group in VRTab.BuildGroups())
-        {
-            bool holds =
-                group.Key == SettingCatalog.GraphicsPage
-                && RenderFixesFeature.Msaa != null
-                && RenderFixesFeature.Foveation != null;
-            if (holds)
-            {
-                // As vr.663 does: this machine may not foveate.
-                msaaWas = RenderFixesFeature.Msaa.Value;
-                foveationWas = RenderFixesFeature.Foveation.Value;
-                msaaLockSaved = true;
-                RenderFixesFeature.ForcedMachine = ("Direct3D12", true, true);
-                RenderFixesFeature.Foveation.Value = 0.5f;
-            }
-            SelectWithAdvanced(menu, group.Key);
-            yield return Wait(FillSeconds);
-            JudgeVRPage(check, "title " + group.Title);
-            if (!holds)
-                continue;
-            var msaa = DropdownOf(SettingPreviews.CellOf(RenderFixesFeature.Msaa));
-            if (msaa == null || msaa.interactable)
-                check.Fails.Add("title: the MSAA row is not held, so its caption is not judged");
-            yield return ShotAt("vr-30-title-graphics", CentreOf(menu.m_settingsContentParent));
-            MsaaLockRestore();
-        }
-
-        if (
-            LongestGameTab(tabs, out var longest, out var vr, out _)
-            && longest != null
-            && vr != null
-        )
-        {
-            yield return JudgeGameTab(check, longest, "vr-30-title-tab");
-            yield return TitleLanguages(check, longest);
-            tabs.Select(vr);
-        }
-        else
-            check.Fails.Add("title: no game tab with settings or no VR tab");
-        SetupRestore();
-        VRTabGrid.Select(menu, VRTab.GuideGroup);
+        ClickHeading(menu, SettingCatalog.GuidePage, fails);
         yield return Wait(FillSeconds);
+        var check = new WindowCheck { Menu = menu };
+        var window = SettingsWindow.On(menu);
+        int sprites = 0,
+            drawings = 0;
+        foreach (var section in window.Sections.ToArray())
+        {
+            window.EntryOf(section.Id).onClick.Invoke();
+            yield return Wait(0.3f);
+            JudgeWindow(check, "title " + section.Title, still: false);
+            var icon = window.EntryParts(section.Id).Icon;
+            if (icon.HasLetter)
+                check.Fails.Add($"title: the section {section.Title} shows a letter for its icon");
+            else if (icon.HasSprite)
+                sprites++;
+            else
+                drawings++;
+        }
+        check.Notes.Add(
+            $"title: {sprites} sections with the game's icon, {drawings} with our drawing of it"
+        );
+        yield return ShotAt("vr-30-title", CentreOf(menu.transform));
+        yield return TitleLanguages(check);
+        yield return LongSections(check);
+        yield return GoToPage(menu, SettingCatalog.GuidePage);
         check.Notes.Add(F($"title: smallest text {check.Least:0.00} deg ({check.LeastAt})"));
         fails.AddRange(check.Fails);
         notes.AddRange(check.Notes);
     }
 
-    IEnumerator TitleLanguages(WindowCheck check, SettingsTABSButton longest)
+    /// <summary>
+    /// vr.30: the game in German (its nouns keep their capitals), Ukrainian (long words) and Korean (the tallest font), each
+    /// only set, never laid out by the step: the section names, their headings, Back, a kept on/off row and a game row with
+    /// a list all follow, with nothing cut. Also a language changed while the settings are closed. Back in the old one all
+    /// reads as before.
+    /// </summary>
+    IEnumerator TitleLanguages(WindowCheck check)
     {
         // The refit after the change, and the menu's own re-measure.
         const float refit = 0.7f;
         var menu = check.Menu;
-        var header = HeaderOf(menu);
-        var topRow = menu.transform.Find("PeakXR_TopRow");
-        if (header == null || topRow == null)
-        {
-            check.Fails.Add("title: no top row or SETTINGS title");
-            yield break;
-        }
-        var (textWas, shownWas) = (header.text, header.enabled);
+        var window = SettingsWindow.On(menu);
+        // Built in the language the game has, so it is a kept row from here on.
+        yield return AllBuilt(menu);
+        var toggle = RowOf("Comfort", "Vignette");
+        var before = Reading();
         languageWas = LocalizedText.CURRENT_LANGUAGE;
+        foreach (
+            var language in new[]
+            {
+                LocalizedText.Language.German,
+                LocalizedText.Language.Ukrainian,
+                LocalizedText.Language.Korean,
+            }
+        )
+        {
+            LocalizedText.SetLanguage((int)language);
+            yield return Wait(refit);
+            yield return AllBuilt(menu);
+            SectionNamesAre(menu, language, check.Fails);
+            ChoiceCaptionsAre(RowOf("Comfort", "Vignette"), language, check.Fails);
+            if (CapitalChoices(menu, asList: true) is { } list)
+                ChoiceCaptionsAre(list, language, check.Fails);
+            else
+                check.Fails.Add($"{language}: no game row with a list of capitals");
+            window.EntryOf(SettingsSections.IdOf(SettingsCategory.General)).onClick.Invoke();
+            yield return Frames(2);
+            RowsSpeak(window, language);
+            yield return WalkRows(
+                window,
+                () => JudgeWindow(check, language.ToString(), still: false)
+            );
+            window.List.Bar.value = 0f;
+            yield return Frames(2);
+            yield return ShotAt($"vr-30-title-{language}", CentreOf(menu.transform));
+        }
 
+        // Changed while the settings are closed.
+        window.Ribbon.onClick.Invoke();
+        yield return Wait(0.5f);
         LocalizedText.SetLanguage((int)LocalizedText.Language.German);
-        yield return Wait(refit);
-        TabNamesCut(menu, "German", check.Fails);
-        if (header.enabled)
-            check.Fails.Add($"German: the title '{header.text}' takes room from the tab names");
-        JudgeFloor(check, "German top row", topRow);
-        yield return ShotAt("vr-30-title-de", CentreOf(menu.m_settingsContentParent));
-
-        LocalizedText.SetLanguage((int)LocalizedText.Language.Ukrainian);
-        yield return Wait(refit);
-        TabNamesCut(menu, "Ukrainian", check.Fails);
-        // Under the floor by design: the names are too long for the window.
-        check.Notes.Add(F($"Ukrainian tab names at {longest.text.fontSize:0.0} units"));
-        yield return ShotAt("vr-30-title-uk", CentreOf(menu.m_settingsContentParent));
-
-        LocalizedText.SetLanguage((int)LocalizedText.Language.Korean);
-        // Its rows take their language as they are filled.
-        UISettingsFeature.TabsRef(menu).Select(longest);
-        yield return Wait(1.2f);
-        TabNamesCut(menu, "Korean", check.Fails);
-        if (ShownPage(menu) is { } page)
-            TextsCut(page.Grid.transform, "Korean", check.Fails);
-        else
-            check.Fails.Add("Korean: no page laid out");
-        yield return ShotAt("vr-30-title-ko", CentreOf(menu.m_settingsContentParent));
+        yield return null;
+        var page = FindAnyObjectByType<MainMenuPageHandler>()
+            .TransistionToPage<MainMenuSettingsPage>(new SetActivePageTransistion());
+        yield return Frames(2);
+        if (page.SharedSettingsMenu != menu || SettingsWindow.On(menu) != window)
+            check.Fails.Add("the title's settings did not open again with their window");
+        SectionNamesAre(menu, LocalizedText.Language.German, check.Fails);
+        yield return GoToPage(menu, SettingCatalog.ComfortTurningPage);
+        ChoiceCaptionsAre(RowOf("Comfort", "Vignette"), LocalizedText.Language.German, check.Fails);
 
         RestoreLanguage();
         yield return Wait(refit);
-        if (header.text != textWas || header.enabled != shownWas)
-            check.Fails.Add(
-                $"back from Korean the title is '{header.text}' (shown {header.enabled}), was '{textWas}' ({shownWas})"
+        yield return AllBuilt(menu);
+        var after = Reading();
+        if (after != before)
+            check.Fails.Add($"back in the old language it reads [{after}], was [{before}]");
+
+        string Reading() =>
+            string.Join(", ", window.Sections.Select(s => s.Title))
+            + "; "
+            + window.RibbonText.text
+            + "; "
+            + string.Join(", ", CaptionsOf(toggle != null ? RowOf("Comfort", "Vignette") : null));
+
+        // At least one row of General is not in English any more.
+        void RowsSpeak(SettingsWindow shown, LocalizedText.Language language)
+        {
+            var general = SettingsSections.IdOf(SettingsCategory.General);
+            bool speaks = shown.List.Items.Any(i =>
+                i.Section == general
+                && i.Setting is IExposedSetting setting
+                && i.Drawn.Label
+                    != SettingText.Sentence(
+                        LocalizedText.GetText(
+                            setting.GetDisplayName(),
+                            LocalizedText.Language.English
+                        ),
+                        keepCapitals: false
+                    )
             );
+            if (!speaks)
+                check.Fails.Add($"{language}: every row of General is still in English");
+        }
+    }
+
+    /// <summary>The game's five section names, their headings in the list and the ribbon are the words of the game's table
+    /// in <paramref name="language"/>, read here by the keys on its own tabs and Back.</summary>
+    static void SectionNamesAre(
+        SharedSettingsMenu menu,
+        LocalizedText.Language language,
+        List<string> fails
+    )
+    {
+        if (SettingsWindow.On(menu) is not { } window)
+        {
+            fails.Add($"{language}: the settings window is not on show");
+            return;
+        }
+        bool foreign = false;
+        void Is(string what, string shown, TMPro.TMP_Text source)
+        {
+            var key = source.GetComponent<LocalizedText>().index;
+            var raw = LocalizedText.GetText(key, language);
+            foreign |= raw != LocalizedText.GetText(key, LocalizedText.Language.English);
+            var want = SettingText.Sentence(raw, RowStyle.CapitalsKept);
+            if (shown != want)
+                fails.Add($"{language}: {what} reads '{shown}', want '{want}'");
+        }
+        foreach (SettingsCategory category in System.Enum.GetValues(typeof(SettingsCategory)))
+        {
+            var tab = SettingsSections.TabOf(menu, category);
+            var id = SettingsSections.IdOf(category);
+            if (tab == null || window.EntryOf(id) == null)
+            {
+                fails.Add($"{language}: no section {category}");
+                continue;
+            }
+            Is($"the entry {category}", window.EntryParts(id).Name.text, tab.text);
+            Is($"the heading {category}", ItemOf(menu, "section." + id)?.Drawn.Label, tab.text);
+        }
+        Is(
+            "the ribbon",
+            window.RibbonText.text,
+            SettingsWindow.BackOf(menu).GetComponentInChildren<TMPro.TMP_Text>(true)
+        );
+        if (!foreign && language != LocalizedText.Language.English)
+            fails.Add($"set-up: the game has no {language} words for its tabs");
+    }
+
+    /// <summary>
+    /// vr.30: with a tab of another mod in the strip the title's section list is longer than its view, so it scrolls, with
+    /// every name whole. A laser click on the last entry in view brings the next one in, by which the laser walks to Help; a
+    /// gamepad's walk down to Help and back keeps every entry it is on wholly in view.
+    /// </summary>
+    IEnumerator LongSections(WindowCheck check)
+    {
+        const SettingsCategory added = (SettingsCategory)77;
+        var menu = check.Menu;
+        try
+        {
+            AddTestTab(menu, added, "Another mod");
+            AddStandIn(new ListStandIn(added, "Choice", "one", "two"));
+            GuideRows.Rebuild();
+            yield return Wait(FillSeconds);
+            var window = SettingsWindow.On(menu);
+            var side = window.SideView.GetComponent<UnityEngine.UI.ScrollRect>();
+            if (!side.enabled)
+                check.Fails.Add($"{window.Sections.Count} sections on the title do not scroll");
+            NamesWhole(window, "with one tab more", check.Fails);
+            window.EntryOf(window.Sections[0].Id).onClick.Invoke();
+            yield return Frames(2);
+            // By the last entry in view, with the laser: this page is out of a hand's reach. The view ends in the middle
+            // of that one, so the laser goes to its upper half.
+            for (
+                int i = 0;
+                i < window.Sections.Count && !window.IsLit(SettingCatalog.HelpPage);
+                i++
+            )
+            {
+                var last = window.Sections.LastOrDefault(s => InView(window.EntryOf(s.Id)));
+                if (last == null || window.IsLit(last.Id))
+                    break;
+                AimLaser(false, UpperHalf(window.EntryOf(last.Id)));
+                yield return Wait(0.3f);
+                yield return LaserClick(false);
+                yield return Frames(2);
+                if (!window.IsLit(last.Id))
+                {
+                    check.Fails.Add($"a laser click on {last.Id} shows {window.List.Lit}");
+                    break;
+                }
+            }
+            // A laser on a control would hold the window's layout.
+            yield return HandsAside();
+            if (!window.IsLit(SettingCatalog.HelpPage))
+                check.Fails.Add(
+                    $"walking the entries in view ends at {window.List.Lit}, not at Help"
+                );
+            yield return ShotAt("vr-30-title-long", CentreOf(menu.transform));
+            yield return OnGamepadScheme(EntryWalk(window, check.Fails));
+
+            bool InView(Component entry) =>
+                side.viewport.rect.Contains(side.viewport.InverseTransformPoint(UpperHalf(entry)));
+
+            static Vector3 UpperHalf(Component entry)
+            {
+                var rect = (RectTransform)entry.transform;
+                return rect.TransformPoint(
+                    new Vector2(rect.rect.center.x, rect.rect.yMax - rect.rect.height / 4f)
+                );
+            }
+        }
+        finally
+        {
+            TestTabRestore();
+        }
+        GuideRows.Rebuild();
+        yield return Wait(FillSeconds);
+    }
+
+    IEnumerator EntryWalk(SettingsWindow window, List<string> fails)
+    {
+        var events = UnityEngine.EventSystems.EventSystem.current;
+        int last = window.Sections.Count - 1;
+        events.SetSelectedGameObject(window.EntryOf(window.Sections[0].Id).gameObject);
+        for (int step = 1; step <= 2 * last; step++)
+        {
+            bool down = step <= last;
+            Move(
+                events.currentSelectedGameObject,
+                down
+                    ? UnityEngine.EventSystems.MoveDirection.Down
+                    : UnityEngine.EventSystems.MoveDirection.Up
+            );
+            var want = window.Sections[down ? step : 2 * last - step].Id;
+            var focus = events.currentSelectedGameObject;
+            if (focus != window.EntryOf(want).gameObject)
+            {
+                fails.Add(
+                    $"move {step} in the section list ends on '{(focus != null ? focus.name : "nothing")}', want {want}"
+                );
+                yield break;
+            }
+            yield return Frames(2);
+            if (!Within((RectTransform)focus.transform, window.SideView, horizontal: false))
+                fails.Add($"the entry {want} has the focus and is not wholly in view");
+        }
     }
 
     /// <summary>The Grab demo playing now marks the grip on the player's own controller model once a loop
@@ -436,8 +589,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.31: the comfort-first view from another page (<see cref="ComfortFromMain"/>); then Practice, the
-    /// comfort-first view (START above the rows, turn mode, vignette strength, seated, "Not now" last);
-    /// START; Play Solo loads the airport; the right stick flicks until the turn station passes; a hand rests in the exit
+    /// comfort-first view (Start beside Back, turn mode, vignette strength, seated, "Not now" last), still on show 60 frames
+    /// later; Start; Play Solo loads the airport; the right stick flicks until the turn station passes; a hand rests in the exit
     /// orb; the title returns.</summary>
     IEnumerator PracticeStep()
     {
@@ -457,12 +610,13 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         GuideRows.Click(practice);
-        yield return Wait(1f);
+        yield return Frames(60);
         var turnMode = new ConfigDefinition("Comfort", "TurnMode");
         bool comfortRow =
             Plugin.Settings.ContainsKey(turnMode)
             && SettingPreviews.CellOf(Plugin.Settings[turnMode]) != null;
-        var begin = GuideRowOf(GuideAction.Begin, GuideTopic.Count);
+        var window = SettingsWindow.On(GuideRows.Menu);
+        var begin = window != null ? window.Action : null;
         if (!GuideRows.ComfortFirst || begin == null || !comfortRow)
         {
             Fail(
@@ -470,35 +624,16 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        // "Not now" closes the scrolled rows; START sits beside the page buttons above them.
-        var view = PageScroll(GuideRows.Menu);
-        RectTransform lastRow = null;
-        if (view != null)
-            foreach (RectTransform row in view.content)
-                if (
-                    row.gameObject.activeSelf
-                    && (lastRow == null || row.anchoredPosition.y < lastRow.anchoredPosition.y)
-                )
-                    lastRow = row;
-        var lastHover =
-            lastRow != null ? lastRow.GetComponentInChildren<GuideRowHover>(true) : null;
         if (
-            VRTabGrid.Shown
-            && (
-                lastHover == null
-                || lastHover.Row == null
-                || lastHover.Row.Action != GuideAction.Back
-            )
+            window.List.Items[window.List.Items.Count - 1].Setting
+            is not GuideRow { Action: GuideAction.Back }
         )
         {
             Fail("the comfort-first view does not end in its Not now row");
             yield break;
         }
-        var beginCanvas = RootCanvasOf(begin.Spot != null ? begin.Spot : begin.Cell);
-        yield return beginCanvas != null
-            ? ShotAt("vr-31-comfort-first", CentreOf(beginCanvas.transform))
-            : Shot("vr-31-comfort-first");
-        GuideRows.Click(begin);
+        yield return ShotAt("vr-31-comfort-first", CentreOf(window.Plate.transform));
+        window.ActionButton.onClick.Invoke();
         yield return Until(() => PracticeRun.Running, 2f, "practice did not start");
         if (!stepOk)
             yield break;
@@ -710,110 +845,83 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.31's first part: the comfort-first view the practice offer opens (<c>GuideStage.OpenPractice</c>'s route, by
-    /// hand: it is private) with <see cref="VRTab.Nav"/> on another page. Help and Practice are marked, START stands beside
-    /// the page buttons, outside the scroll view and inside the window, the strip is there and empty, on the canvas plate, and resting on Turning shows its description and the turn dial in it. On the
-    /// plain-rows fallback there is no strip: a note, vr.223 judges the layout. Leaves the view for the guide page.
-    /// Adds what fails to <paramref name="fails"/>; fails the step only when the view does not open.
+    /// hand: it is private) from another place in the list. Help is lit, Start stands beside Back over the rows, and resting
+    /// on Turning shows the turn dial just outside the window. "Not now" and closing the settings both end the view, and the
+    /// first comes back to where the list was. Adds what fails to <paramref name="fails"/>; fails the step only when the view
+    /// does not open.
     /// </summary>
     IEnumerator ComfortFromMain(List<string> fails)
     {
         var menu = GuideRows.Menu;
-        VRTab.Nav.Open(SettingCatalog.DefaultPage);
+        yield return GoToPage(menu, SettingCatalog.GuidePage);
         GuideRows.ComfortFirst = true;
         if (!GuideStage.OpenVRTab(menu))
         {
             Fail("could not open the comfort-first view from another page");
             yield break;
         }
-        // The idle hands point ahead; their laser would rest on a row and fill the strip.
+        // The idle hands point ahead; their laser would rest on a row and start its preview.
         yield return HandsAside();
-        // Past the fill and one slow plate re-measure (0.5 s).
         yield return Wait(1f);
-        var notes = new List<string>();
-        var turnMode = new ConfigDefinition("Comfort", "TurnMode");
-        var turn = Plugin.Settings.ContainsKey(turnMode) ? Plugin.Settings[turnMode] : null;
-        if (!VRTabGrid.Shown)
-            notes.Add("fallback: no strip");
-        else
+        ViewIs(menu, SettingsView.Practice, "Start", fails);
+        var window = SettingsWindow.On(menu);
+        if (window == null)
         {
-            var footer = VRTabGrid.Footer;
-            var canvas = menu != null ? menu.GetComponentInParent<Canvas>() : null;
-            var root = canvas != null ? canvas.rootCanvas : null;
-            if (footer == null || !footer.isActiveAndEnabled)
-                fails.Add("the comfort-first view has no description strip");
-            else
-            {
-                if (footer.text.Length > 0)
-                    fails.Add($"the strip at rest reads '{footer.text}', want it empty");
-                if (
-                    root != null
-                    && WorldCanvases.TryBackplate(
-                        root,
-                        out var core,
-                        out _,
-                        out _,
-                        out _,
-                        out _,
-                        out _
-                    )
-                    && !OnPlate(footer.rectTransform, (RectTransform)root.transform, core)
-                )
-                    fails.Add("the empty strip lies off the canvas plate");
-            }
-            NavState(menu, SettingCatalog.HelpPage, SettingCatalog.GuidePage, fails);
-            var begin = GuideRowOf(GuideAction.Begin, GuideTopic.Count);
-            var start = begin != null ? begin.Spot as RectTransform : null;
-            var view = PageScroll(menu);
-            if (start == null)
-                fails.Add("no START button");
-            // The page's own scroll view, not any mask above it: TitleMenuDepth.Crop masks the whole title canvas.
-            else if (view == null)
-                fails.Add("the comfort-first view has no scroll view");
-            else if (start.IsChildOf(view.viewport))
-                fails.Add("START scrolls with the rows, not fixed above them");
-            else if (
-                root != null
-                && !(
-                    Within(start, (RectTransform)root.transform, true)
-                    && Within(start, (RectTransform)root.transform, false)
-                )
-            )
-                fails.Add("START runs past the window");
-            var turnCell = turn != null ? SettingPreviews.CellOf(turn) : null;
-            if (turnCell == null || !turnCell.gameObject.activeInHierarchy)
-                fails.Add("no Turning row on show");
-            else if (PreviewStage.Instance != null && footer != null)
-            {
-                int problems = report.CurrentProblems;
-                PreviewStage.Instance.HoverEnter(turn);
-                // The 0.25 s dwell plus margin.
-                yield return Wait(0.6f);
-                var stage = PreviewStage.Instance;
-                string description = turn.Description?.Description ?? "";
-                if (
-                    stage == null
-                    || !stage.ShowsText
-                    || !footer.text.Contains(description, System.StringComparison.Ordinal)
-                )
-                    fails.Add("resting on Turning shows no description in the strip");
-                if (stage == null || !stage.DialShown)
-                    fails.Add("resting on Turning shows no turn dial");
-                DrainModLog();
-                if (report.CurrentProblems > problems)
-                    fails.Add("resting on Turning logged: " + report.CurrentLastProblem);
-                yield return ShotAt("vr-31-comfort-from-main", CentreOf(turnCell.transform));
-                if (stage != null)
-                    stage.HoverExit(turn);
-            }
+            Fail("the settings window is not on show");
+            yield break;
         }
-        GuideRows.ComfortFirst = false;
-        VRTabGrid.Select(menu, VRTab.GuideGroup);
-        yield return Wait(0.5f);
-        if (notes.Count > 0)
-            Plugin.Log.LogInfo("[selftest] vr.31 comfort from main: " + string.Join("; ", notes));
+        var start =
+            window.ActionButton != null ? (RectTransform)window.ActionButton.transform : null;
+        if (start != null && start.IsChildOf(window.List.Viewport))
+            fails.Add("Start scrolls with the rows, not fixed over them");
+        else if (
+            start != null
+            && !(
+                Within(start, window.Plate.rectTransform, true)
+                && Within(start, window.Plate.rectTransform, false)
+            )
+        )
+            fails.Add("Start runs past the window");
+
+        var turn = Bound("Comfort", "TurnMode");
+        var cell = turn != null ? SettingPreviews.CellOf(turn) : null;
+        var stage = PreviewStage.Instance;
+        if (cell == null || !cell.gameObject.activeInHierarchy)
+            fails.Add("no Turning row on show");
+        else if (stage != null)
+        {
+            int problems = report.CurrentProblems;
+            stage.HoverEnter(turn);
+            // The 0.25 s dwell plus margin.
+            yield return Wait(0.6f);
+            if (stage.Showing != turn || !stage.DialShown)
+                fails.Add("resting on Turning shows no turn dial");
+            DrainModLog();
+            if (report.CurrentProblems > problems)
+                fails.Add("resting on Turning logged: " + report.CurrentLastProblem);
+            yield return ShotAt("vr-31-comfort-from-main", CentreOf(cell));
+            stage.HoverExit(turn);
+        }
+
+        var notNow = window.List.Items[window.List.Items.Count - 1];
+        if (ButtonOf(notNow) is { } leave)
+            leave.onClick.Invoke();
+        yield return Frames(2);
+        if (GuideRows.ComfortFirst || ItemOf(menu, "guide.Practice") == null)
+            fails.Add("Not now does not lead back to the whole list");
+
+        GuideRows.ComfortFirst = true;
+        GuideRows.Rebuild();
+        yield return Frames(2);
+        if (window.Ribbon != null)
+            window.Ribbon.onClick.Invoke();
+        yield return Frames(3);
+        if (GuideRows.ComfortFirst)
+            fails.Add("closing the settings leaves the comfort-first view on");
+        yield return OpenTitleGuide();
     }
 
-    /// <summary>The title's settings page (MainMenuMainPage.cs:218) on the VR tab, in its normal view.</summary>
+    /// <summary>The title's settings (MainMenuMainPage.cs:218) at Practice, in the whole list.</summary>
     IEnumerator OpenTitleGuide()
     {
         var handler = FindAnyObjectByType<MainMenuPageHandler>();
@@ -825,18 +933,15 @@ internal sealed partial class SelfTestRunner
         var page = handler.TransistionToPage<MainMenuSettingsPage>(new SetActivePageTransistion());
         yield return Wait(0.5f);
         GuideRows.ComfortFirst = false;
-        // The guide's page: Practice and every demo.
-        VRTab.Group = VRTab.GuideGroup;
+        MoreOpen(open: false);
         if (!GuideStage.OpenVRTab(page != null ? page.SharedSettingsMenu : null))
         {
-            Fail("VR tab not found on the title settings page");
+            Fail("the title's settings show nothing of PeakXR");
             yield break;
         }
         yield return Wait(1f);
-        int rows = FindObjectsByType<GuideRowHover>(FindObjectsSortMode.None).Length;
-        Plugin.Log.LogInfo($"[selftest] title VR tab open, {rows} VR Guide rows");
-        if (rows == 0)
-            Fail("the VR tab has no VR Guide rows (see the [ui.guide] VR tab line)");
+        if (GuideRowOf(GuideAction.Practice, GuideTopic.Count) == null)
+            Fail("the settings have no Practice row (see the [ui.guide] lines)");
     }
 
     // ---------------------------------------------------------------- WP6 slice D: prompt glyphs (D8)
@@ -845,11 +950,11 @@ internal sealed partial class SelfTestRunner
     /// <c>CommsSteps</c>.</summary>
     IEnumerator PromptGlyphSteps()
     {
-        // Glyphs, names and the hold ring are drawn by the target prompt: run with it on, as a player has it.
+        // The plate at the target is the target prompt's: run with it on, as a player has it.
         // ui.spatial is VR-only: flat play never binds it, and every step here skips there (VRStepRuns).
         var prompt = SpatialFeature.Settings?.TargetPrompt;
         yield return WithOn("vr.121-prompt-glyphs", 31f, PromptGlyphStep(), prompt);
-        yield return WithOn("vr.125-hold-glyph", 46f, HoldGlyphStep(), prompt);
+        yield return WithOn("vr.125-hold-glyph", 90f, HoldGlyphStep(), prompt);
         yield return WithOn("vr.133-target-names", 31f, TargetNamesStep(false), prompt);
         yield return WithOn("vr.221-colorblind-names", 31f, TargetNamesStep(true), prompt);
         // #409: the grip's glow ticks without the prompt (GripGlow moved to SpatialRuntime), so this one turns it off.
@@ -860,20 +965,14 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
     }
 
-    /// <summary>The target prompt's label (PeakXR_TargetPrompt, the name group's parent) proved in the eye's pixels
-    /// (<see cref="DrawnOrRecordOnly"/>).</summary>
-    IEnumerator PromptDrawn(string tag)
-    {
-        var label = GUIManager.instance.interactName.transform.parent as RectTransform;
-        yield return DrawnOrRecordOnly(label, tag);
-    }
-
     /// <summary>
     /// vr.125: a hand on the lid of the nearest closed suitcase starts its held open (Luggage is an
-    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). The game's OPEN text shows (cue audit D10) and the hold
-    /// ring (the game's empty track) is drawn beside it; raising the lid halfway fills the game's own ring under the
-    /// label as far as its timer (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the
-    /// progress ramp.
+    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). Before the grip the plate reads the game's OPEN and
+    /// "[Grip] hold"; from the first held frame it reads OPEN over an empty bar. The hand then rises half the lift, which
+    /// lets the game's timer (<c>constantInteractableProgress</c>, Interaction.cs:57) run to 0.5: while it fills, the bar
+    /// follows it, the plate's outline is left alone and the hand feels the progress ramp. The same half-open hold with
+    /// <c>UI.TargetPrompt</c> off, and with ui.affordance out, has the game's own ring and prompt on the HUD
+    /// (<see cref="OpenOnHud"/>).
     /// </summary>
     IEnumerator HoldGlyphStep()
     {
@@ -884,109 +983,236 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no closed suitcase in the active segment";
             yield break;
         }
-        var interaction = Interaction.instance;
-        var verbText = GUIManager.instance.interactPromptText;
         bool left = VRInput.LeftHanded;
         var notes = new List<string>();
         var fails = new List<string>();
+        // Slow enough that the plate and its shot are read while the bar still fills: at the lift's cap "Lift" stands there.
+        float openWas = lug.timeToOpen;
+        bodyRestore += () =>
+        {
+            if (lug != null)
+                lug.timeToOpen = openWas;
+        };
+        lug.timeToOpen = Mathf.Max(openWas, 6f);
         yield return WarpFacing(lug.Center(), 0.8f);
         // Its prompt sits low in front of the feet: out of a level view.
         LookAtPoint(lug.Center());
         var top = LidPoint(lug);
         yield return MoveTo(left, () => top, 0.5f);
-        float mark = CueMark();
-        yield return GripTo(left, 1f, 0.1f);
-        yield return WaitFor(() => ReferenceEquals(interaction.currentHeldInteractible, lug), 2f);
-        if (!ReferenceEquals(interaction.currentHeldInteractible, lug))
-        {
-            Fail(
-                $"grip did not hold the suitcase: hovered {Label(interaction.currentHovered)}, held {Label(interaction.currentHeldInteractible)}"
-            );
-            yield break;
-        }
-        yield return WaitFor(() => TargetPrompt.Drawn(PromptVerb.Hold), 1f);
-        bool ring = TargetPrompt.Drawn(PromptVerb.Hold);
-        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
-        bool text =
-            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
-        // Read as the player does, looking at the suitcase they hold open.
-        string read = GlyphReadable(
-            "hold ring",
-            PromptVerb.Hold,
-            lug.Center() - VRRig.Instance.Head.position,
-            fails
-        );
-        notes.Add($"hold ring {ring}, OPEN text shown {text}, {read}");
-        if (!ring)
-            fails.Add("no hold ring while the suitcase's open is held");
-        if (!text)
-            fails.Add("the game's OPEN text is hidden");
-
-        // Half the lid's open time (Luggage timeToOpen, Luggage.cs:214); the lift gesture caps the timer at the
-        // height reached, so half the lift height.
-        float openTime = GameTiming.InteractSeconds(lug, c);
-        float until = Now + Mathf.Max(0.8f, 0.6f * openTime);
-        var at = Script(left).Position;
-        bool lift = Setting("Interaction", "LiftLidToOpen", true);
-        while (Now < until && !lug.IsOpen)
-        {
-            if (lift)
-                SetHand(left, at + Vector3.up * (LidGesture.LiftHeight * 0.5f));
-            yield return null;
-        }
-        // The game's own ring under the label (ui.hand) shows the progress; the ring beside OPEN is its empty track.
-        var gameRing = UI.HandWidgets.HandWidgetsRuntime.RingRect;
-        var gameProgress =
-            gameRing != null ? gameRing.GetComponentInChildren<UI_UseItemProgress>(true) : null;
-        float fill = gameProgress != null ? gameProgress.fill.fillAmount : -1f;
-        float progress = Mathf.Clamp01(interaction.constantInteractableProgress);
-        yield return PromptDrawn("vr-125-hold-glyph-eye");
-        yield return ShotAt("vr-125-hold-glyph", lug.Center());
-        notes.Add($"progress {progress:0.00}, ring filled {fill:0.00}");
-        notes.Add(PromptPartsSize(fails));
-        // The game's progress ring (ui.hand), as posed, sits under the label at the target, clear of the OPEN text,
-        // also looking down on it.
-        var rig = VRRig.Instance;
-        var ringRect = UI.HandWidgets.HandWidgetsRuntime.RingRect;
-        if (
-            UI.HandWidgets.HandWidgetsRuntime.RingAtTarget
-            && ringRect != null
-            && TargetPrompt.LabelFrame(rig, out var labelAt, out var labelUp, out var half)
-        )
-        {
-            var corners = new Vector3[4];
-            ringRect.GetWorldCorners(corners);
-            var ringTop = (corners[1] + corners[2]) * 0.5f;
-            float gap = Vector3.Dot(labelAt - ringTop, labelUp) - half;
-            notes.Add(F($"progress ring top {gap * 100f:0.0} cm under the label"));
-            if (gap < 0f)
-                fails.Add(
-                    F($"the progress ring overlaps the label's text by {-gap * 100f:0.0} cm")
-                );
-        }
-        else if (!lug.IsOpen)
+        string open = lug.GetInteractionText();
+        string before = $"{open}\n[Grip] hold";
+        yield return WaitFor(() => TargetPlate(out var up) && up.Text == before, 1f);
+        if (!TargetPlate(out var closed) || closed.Text != before)
             fails.Add(
-                F(
-                    $"the progress ring is not under the label while the open is held (at the target {UI.HandWidgets.HandWidgetsRuntime.RingAtTarget}, posed {ringRect != null})"
-                )
+                $"the closed case's plate reads '{closed.Text?.Replace('\n', '/') ?? "nothing"}', not '{open}/[Grip] hold'"
             );
-        if (progress > 0.05f && (fill <= 0f || Mathf.Abs(fill - progress) > 0.1f))
-            fails.Add("the ring does not follow the hold's progress");
+        var at = Script(left).Position;
+        float mark = CueMark();
+        yield return HoldCase(lug, left);
+        if (!stepOk)
+            yield break;
+
+        // Every frame of the hold, the first one too: the bar and no rows, never apart from the timer.
+        float first = -1f,
+            apart = 0f;
+        int read = 0,
+            onHand = 0,
+            inWindow = 0;
+        string wrong = null;
+        void Look()
+        {
+            if (!TargetPlate(out var view))
+            {
+                wrong ??= "no plate while the open is held";
+                return;
+            }
+            float timer = Interaction.instance.constantInteractableProgress;
+            read++;
+            if (first < 0f)
+                first = view.Bar;
+            if (view.Bar < 0f || view.HowDegrees > 0f || view.Text != open)
+                wrong ??=
+                    $"the held plate reads '{view.Text.Replace('\n', '/')}', bar {view.Bar:0.00}";
+            if (timer is < 0.1f or > 0.4f)
+                return;
+            inWindow++;
+            apart = Mathf.Max(apart, Mathf.Abs(view.Bar - timer));
+            if (HandWidgetsRuntime.RingHand == (left ? 0 : 1))
+                onHand++;
+        }
+        Look();
+        TargetPlate(out var start);
+        yield return LiftHalf(lug, left, at, 0.2f, Look);
+        float progress = Interaction.instance.constantInteractableProgress;
+        // The bar is still filling: the lift caps the timer at 0.5.
+        yield return TargetPlateDrawn("vr-125-hold-glyph-eye");
+        yield return ShotAt("vr-125-hold-glyph", lug.Center());
+        TargetPlate(out var end);
+        notes.Add(
+            F(
+                $"bar {first:0.00} on the first held frame, up to {apart:0.00} off the timer over {inWindow} of {read} frames, {end.Bar:0.00} at the end; plate built {end.Builds - start.Builds} more times"
+            )
+        );
+        notes.Add(PromptPartsSize(fails));
+        if (wrong != null)
+            fails.Add(wrong);
+        if (first > 0.1f)
+            fails.Add("the bar does not start empty");
+        if (inWindow == 0)
+            fails.Add(
+                F($"setup: no frame with the timer between 0.1 and 0.4 (now {progress:0.00})")
+            );
+        else if (apart > 0.1f)
+            fails.Add("the bar does not follow the hold's progress");
+        else if (onHand < inWindow)
+            fails.Add(
+                $"the hold was not the {(left ? "left" : "right")} hand's on {inWindow - onHand} frames (RingHand {HandWidgetsRuntime.RingHand})"
+            );
+        if (end.Builds != start.Builds)
+            fails.Add("the plate's outline was built again while the bar filled");
         yield return ExpectFeel(left, CueFeel.Progress, mark);
-        if (stepOk)
-            notes.Add(cueNote);
+        if (!stepOk)
+            yield break;
+        notes.Add(cueNote);
+
+        var prompt = SpatialFeature.Settings.TargetPrompt;
+        bool promptWas = prompt.Value;
+        bodyRestore += () =>
+        {
+            prompt.Value = promptWas;
+            Affordance.SelfTestOff = false;
+        };
+        prompt.Value = false;
+        yield return OpenOnHud("UI.TargetPrompt off", lug, left, at, open, fails, notes);
+        prompt.Value = promptWas;
+        if (!stepOk)
+            yield break;
+        Affordance.SelfTestOff = true;
+        yield return OpenOnHud("ui.affordance out", lug, left, at, open, fails, notes);
+        Affordance.SelfTestOff = false;
         yield return GripTo(left, 0f, 0.1f);
         if (stepOk)
             Conclude(fails, notes);
     }
 
+    /// <summary>Closes the grip on <paramref name="lug"/> and returns on the first frame its open is held.</summary>
+    IEnumerator HoldCase(Luggage lug, bool left)
+    {
+        var interaction = Interaction.instance;
+        Script(left).Grip = 1f;
+        yield return WaitFor(() => ReferenceEquals(interaction.currentHeldInteractible, lug), 2f);
+        if (!ReferenceEquals(interaction.currentHeldInteractible, lug))
+            Fail(
+                $"grip did not hold the suitcase: hovered {Label(interaction.currentHovered)}, held {Label(interaction.currentHeldInteractible)}"
+            );
+    }
+
+    /// <summary>Raises the hand half the lid's lift from <paramref name="at"/>, or just holds with the lift off, until the
+    /// open's progress reaches <paramref name="to"/>, with <paramref name="look"/> on every frame.</summary>
+    IEnumerator LiftHalf(Luggage lug, bool left, Vector3 at, float to, System.Action look)
+    {
+        // The case's own open time (Luggage timeToOpen, Luggage.cs:214).
+        float until = Now + 2f + GameTiming.InteractSeconds(lug, Character.localCharacter);
+        bool lift = Setting("Interaction", "LiftLidToOpen", true);
+        while (Now < until && Interaction.instance.constantInteractableProgress < to)
+        {
+            if (lift)
+                SetHand(left, at + Vector3.up * (LidGesture.LiftHeight * 0.5f));
+            yield return null;
+            look();
+        }
+    }
+
+    /// <summary>The game's widget is where the game has it: under the HUD canvas and in none of PeakXR's boxes.</summary>
+    static bool OnHud(GUIManager gui, Transform part)
+    {
+        for (var t = part; t != null; t = t.parent)
+        {
+            if (t == gui.hudCanvas.transform)
+                return true;
+            if (t.name.StartsWith("PeakXR_", System.StringComparison.Ordinal))
+                return false;
+        }
+        return false;
+    }
+
+    /// <summary>vr.125's hold again while no plate can draw: the game's own hold ring (<c>UI_UseItemProgress</c>) and its
+    /// OPEN text are back on the HUD, out of PeakXR's boxes, and the ring fills.</summary>
+    IEnumerator OpenOnHud(
+        string what,
+        Luggage lug,
+        bool left,
+        Vector3 at,
+        string open,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        yield return GripTo(left, 0f, 0.1f);
+        yield return MoveTrack(left, at, 0.3f);
+        yield return WaitFor(
+            () =>
+                !SpatialRuntime.TargetPlates
+                && !TargetPlate(out _)
+                && Interaction.instance.currentHeldInteractible == null,
+            1f
+        );
+        yield return HoldCase(lug, left);
+        if (!stepOk)
+            yield break;
+        var gui = GUIManager.instance;
+        var ring = gui.hudCanvas.GetComponentInChildren<UI_UseItemProgress>(true);
+        var words = gui.interactPromptText;
+        int filled = 0,
+            offHud = 0,
+            plates = 0;
+        float low = 1f,
+            high = 0f;
+        yield return LiftHalf(
+            lug,
+            left,
+            at,
+            0.35f,
+            () =>
+            {
+                if (TargetPlate(out _))
+                    plates++;
+                if (ring == null || !ring.fill.enabled)
+                    return;
+                filled++;
+                low = Mathf.Min(low, ring.fill.fillAmount);
+                high = Mathf.Max(high, ring.fill.fillAmount);
+                if (HandWidgetsRuntime.RingHand != 2 || !OnHud(gui, ring.transform))
+                    offHud++;
+            }
+        );
+        bool text = words.isActiveAndEnabled && OnHud(gui, words.transform) && Alpha(words) > 0.5f;
+        notes.Add(
+            F(
+                $"{what}: the game's ring filled {low:0.00} to {high:0.00} over {filled} frames, {offHud} of them off the HUD; '{words.text}' on the HUD {text}"
+            )
+        );
+        if (filled == 0)
+            fails.Add($"{what}: the game's hold ring never showed");
+        else if (high - low < 0.1f)
+            fails.Add($"{what}: the game's hold ring did not fill");
+        if (offHud > 0)
+            fails.Add(
+                $"{what}: the game's hold ring was not on the HUD (RingHand {HandWidgetsRuntime.RingHand}, under {Name(ring.transform.parent)})"
+            );
+        if (!text || words.text != open)
+            fails.Add($"{what}: the game's '{open}' is not on the HUD");
+        if (plates > 0)
+            fails.Add($"{what}: a plate still draws at the case");
+    }
+
     /// <summary>
     /// vr.121 (cue audit D10): an Apple on the head's interact ray (<c>Interaction.currentHovered</c>,
-    /// Interaction.cs:15) with <c>UI.TargetNames</c> off (the default) shows neither the PICKUP text (Item.cs:680,
-    /// GUIManager.cs:1075) nor its name: only the game's glow (<c>_Interactable</c> 1, Item.cs:1147). With names on,
-    /// the game's PICKUP text and the name show. No verb glyph is drawn either way. Then a web
-    /// (CharacterAfflictions.cs:803) shows the game's struggle prompt, with no glyph and one contact tick on each hand,
-    /// and no more ticks while the web stays.
+    /// Interaction.cs:15) with <c>UI.TargetNames</c> off has no plate, only the game's glow (<c>_Interactable</c> 1,
+    /// Item.cs:1147). With names on (the default) its plate reads its name and how to pick it up, and a hand that sweeps
+    /// past it in under <see cref="TargetPrompt.TakeSeconds"/> raises none. Then a web (CharacterAfflictions.cs:803) puts
+    /// the game's struggle text on a plate ahead under the gaze, not at a hand, with one contact tick on each hand and no
+    /// more ticks while the web stays.
     /// </summary>
     IEnumerator PromptGlyphStep()
     {
@@ -995,8 +1221,6 @@ internal sealed partial class SelfTestRunner
         var world = SpawnTestItem(AppleFragment, spot);
         if (world == null)
             yield break;
-        var gui = GUIManager.instance;
-        var verbText = gui.interactPromptText;
         var fails = new List<string>();
         var notes = new List<string>();
         var names = SpatialFeature.Settings.TargetNames;
@@ -1004,79 +1228,54 @@ internal sealed partial class SelfTestRunner
         // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
         names.Value = false;
         bodyRestore += () => names.Value = namesWas;
-        float until = Now + 5f;
-        while (Now < until && !ReferenceEquals(Interaction.instance.currentHovered, world))
-        {
-            HoldOnHeadRay(world, head);
-            yield return null;
-        }
+        yield return HoverOnHeadRay(world, head);
         if (!ReferenceEquals(Interaction.instance.currentHovered, world))
         {
             Fail("the Apple never became the hovered target");
             yield break;
         }
-        for (float t = Now + 0.4f; Now < t; )
-        {
-            HoldOnHeadRay(world, head);
-            yield return null;
-        }
-        bool hidden =
-            !verbText.gameObject.activeInHierarchy || verbText.canvasRenderer.GetAlpha() <= 0.001f;
-        bool named = NameShown(gui);
+        bool plate = TargetPlate(out _);
         float glow = Glow(world);
-        notes.Add($"names off: PICKUP text hidden {hidden}, name shown {named}, glow {glow:0.##}");
-        if (!hidden)
-            fails.Add("PICKUP text drawn for a plain pickup with UI.TargetNames off");
-        if (named)
-            fails.Add("the Apple's name shows with UI.TargetNames off");
+        notes.Add($"names off: plate {plate}, glow {glow:0.##}");
+        if (plate)
+            fails.Add("a plain pickup has a plate with UI.TargetNames off");
         if (glow < 0.5f)
             fails.Add("the hovered Apple does not glow (_Interactable 0)");
-        if (TargetPrompt.Drawn(PromptVerb.Grab))
-            fails.Add("a grab glyph is drawn");
         yield return ShotAt("vr-121-prompt-glyphs", world.Center());
 
         names.Value = true;
-        for (float t = Now + 0.3f; Now < t; )
-        {
-            HoldOnHeadRay(world, head);
-            yield return null;
-        }
-        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
-        bool text =
-            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
-        named = NameShown(gui);
-        notes.Add($"names on: PICKUP text shown {text}, name shown {named}");
-        if (!text)
-            fails.Add("the game's PICKUP text is hidden with UI.TargetNames on");
-        if (!named)
-            fails.Add("the Apple's name is gone with UI.TargetNames on");
+        yield return HoverOnHeadRay(world, head);
+        string want = PickupPlate(world);
+        string text = TargetPlate(out var shown) ? shown.Text : null;
+        notes.Add($"names on: plate '{text?.Replace('\n', '/') ?? "none"}'");
+        if (text != want)
+            fails.Add(
+                $"the Apple's plate does not read '{want.Replace('\n', '/')}' with UI.TargetNames on"
+            );
         else
-            // Here and not with names off, when the prompt draws nothing on purpose.
-            yield return PromptDrawn("vr-121-prompt-glyphs-eye");
-        if (TargetPrompt.Drawn(PromptVerb.Grab))
-            fails.Add("a grab glyph is drawn over the PICKUP text");
+            // Here and not with names off, when nothing is drawn on purpose.
+            yield return TargetPlateDrawn("vr-121-prompt-glyphs-eye");
+        yield return SweepPast(world, head, fails, notes);
+        world.gameObject.SetActive(false);
+        yield return WaitFor(() => !TargetPlate(out _), 1f);
         names.Value = namesWas;
 
         // Struggle: the game shows its prompt only for a web added from zero (CharacterAfflictions.cs:799-806).
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
         yield return Wait(0.2f);
-        var struggle = gui.strugglePrompt;
+        var struggle = GUIManager.instance.strugglePrompt;
         float mark = CueMark();
         if (!SandboxActions.AddStatus(CharacterAfflictions.STATUSTYPE.Web, 0.3f))
             fails.Add("the game refused a web: " + SandboxActions.LastMessage);
         else
         {
-            // The game fades it in from 0 (CharacterAfflictions.cs:803-805).
-            bool Up() =>
-                struggle != null && struggle.gameObject.activeInHierarchy && struggle.alpha > 0f;
-            yield return WaitFor(Up, 2f);
-            bool shown = Up();
-            bool glyph = TargetPrompt.Drawn(PromptVerb.Struggle);
-            notes.Add($"struggle prompt shown {shown}, glyph {glyph}");
-            if (!shown)
+            // The game fades it in from 0 (CharacterAfflictions.cs:803-805), and the plate with it.
+            bool Up() => struggle != null && struggle.gameObject.activeInHierarchy;
+            yield return WaitFor(() => TargetPlate(out var up) && up.Alpha > 0.9f, 2f);
+            if (!Up())
                 fails.Add("the game's struggle prompt never showed while webbed");
-            if (glyph)
-                fails.Add("a struggle glyph is drawn");
+            else
+                StrugglePlate(struggle, head, fails, notes);
             yield return ExpectFeel(true, CueFeel.Contact, mark);
             if (stepOk)
                 yield return ExpectFeel(false, CueFeel.Contact, mark);
@@ -1101,15 +1300,101 @@ internal sealed partial class SelfTestRunner
                     "a Contact tick within 1 s while the struggle prompt stayed up (the prompt ticking again, "
                         + "or any other Contact source on that hand)"
                 );
+            yield return Shot("vr-121-struggle");
             SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
         }
         Conclude(fails, notes);
     }
 
+    /// <summary>vr.121: the Apple low beside the body, off the head's ray, and the right hand on it for 0.1 s, then away.
+    /// Judged only when the game's hover of it was as short as that.</summary>
+    IEnumerator SweepPast(Item world, Transform head, List<string> fails, List<string> notes)
+    {
+        var side = Vector3.Cross(Vector3.up, Flat(head.forward)).normalized;
+        var low = head.position + Flat(head.forward) * 0.35f + side * 0.3f;
+        low.y = Character.localCharacter.Center.y;
+        HoldAt(world, low);
+        yield return WaitFor(
+            () =>
+                !TargetPlate(out _) && !ReferenceEquals(Interaction.instance.currentHovered, world),
+            2f
+        );
+        var rest = Script(false).Position;
+        float start = Now,
+            hoverFrom = -1f,
+            longest = 0f;
+        bool drawn = false;
+        while (Now < start + 1f)
+        {
+            SetHand(
+                false,
+                Now < start + 0.1f
+                    ? VRRig.Instance.Origin.InverseTransformPoint(world.Center())
+                    : rest
+            );
+            yield return null;
+            drawn |= TargetPlate(out _);
+            if (!ReferenceEquals(Interaction.instance.currentHovered, world))
+                hoverFrom = -1f;
+            else
+            {
+                if (hoverFrom < 0f)
+                    hoverFrom = Now;
+                longest = Mathf.Max(longest, Now - hoverFrom + Time.unscaledDeltaTime);
+            }
+        }
+        notes.Add(F($"hand swept past: hovered {longest:0.00} s, plate {drawn}"));
+        if (longest <= 0f || longest >= TargetPrompt.TakeSeconds)
+            fails.Add(
+                F(
+                    $"setup: the sweep hovered the Apple for {longest:0.00} s, not a moment under 0.3 s"
+                )
+            );
+        else if (drawn)
+            fails.Add("a hand that swept past the Apple raised its plate");
+    }
+
+    /// <summary>vr.121: the struggle's plate reads the game's own text, 1 m ahead and 20 degrees under the gaze.</summary>
+    static void StrugglePlate(
+        CanvasGroup struggle,
+        Transform head,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        var words = TargetPrompt.Words(struggle.gameObject);
+        var localized = words != null ? words.GetComponent<LocalizedText>() : null;
+        bool keyed = localized != null && localized.autoSet;
+        string want =
+            keyed ? LocalizedText.GetText(localized.index)
+            : words != null ? words.text
+            : "";
+        if (!TargetPlate(out var view))
+        {
+            fails.Add($"no plate for the struggle ('{want}')");
+            return;
+        }
+        var to = view.Centre - head.position;
+        float under = Vector3.Angle(head.forward, to) * (Vector3.Dot(to, head.up) < 0f ? 1f : -1f);
+        float distance = RealScale.Real(to.magnitude);
+        notes.Add(
+            F(
+                $"struggle plate '{view.Text}' (LocalizedText {(keyed ? localized.index : "none")}) {distance:0.00} m ahead, {under:0} deg under the gaze"
+            )
+        );
+        if (string.IsNullOrWhiteSpace(want) || view.Text != want)
+            fails.Add($"the struggle's plate does not read the game's '{want}'");
+        if (
+            Mathf.Abs(distance - TargetPrompt.StruggleDistance) > 0.1f
+            || Mathf.Abs(under + TargetPrompt.StruggleRaise) > 5f
+        )
+            fails.Add("the struggle's plate is not 1 m ahead, 20 deg under the gaze");
+    }
+
     /// <summary>
     /// vr.133: an Apple off the head's ray, low beside you, with an empty hand reaching it (no grip): it glows through
-    /// the game's highlight (<c>_Interactable</c> 1, Item.cs:1147) and, by default (<c>UI.TargetNames</c> off), no
-    /// name shows; the hand moved away turns the glow off (Item.HoverExit, :1155). With <c>UI.TargetNames</c> on, the
+    /// the game's highlight (<c>_Interactable</c> 1, Item.cs:1147) and, with <c>UI.TargetNames</c> off, no
+    /// plate shows; the hand moved away turns the glow off (Item.HoverExit, :1155). With <c>UI.TargetNames</c> on, the
     /// Apple on the head's ray shows its name.
     /// vr.221 (<paramref name="colourBlind"/>): with <c>UI.TargetNames</c> off and <c>UI.ColorBlindNames</c> On (as the
     /// game's colour-blind mode does with FollowGame), the Apple on the head's ray shows its name.
@@ -1124,7 +1409,6 @@ internal sealed partial class SelfTestRunner
         var world = SpawnTestItem(AppleFragment, spot);
         if (world == null)
             yield break;
-        var gui = GUIManager.instance;
         var names = SpatialFeature.Settings.TargetNames;
         bool namesWas = names.Value;
         var cb = SpatialFeature.Settings.ColorBlindNames;
@@ -1143,13 +1427,13 @@ internal sealed partial class SelfTestRunner
         if (colourBlind)
         {
             yield return HoverOnHeadRay(world, head);
-            bool cbShown = NameShown(gui);
+            bool cbShown = NameShown(world);
             notes.Add($"UI.TargetNames off, UI.ColorBlindNames On: name shown {cbShown}");
             if (!ReferenceEquals(Interaction.instance.currentHovered, world))
                 fails.Add("the Apple never became the hovered target");
             else if (!cbShown)
                 fails.Add("no name in colour-blind mode");
-            yield return PromptDrawn("vr-221-colorblind-names-eye");
+            yield return TargetPlateDrawn("vr-221-colorblind-names-eye");
             yield return ShotAt("vr-221-colorblind-names", world.Center());
             Conclude(fails, notes);
             yield break;
@@ -1161,7 +1445,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         float reached = Glow(world);
         bool headHover = ReferenceEquals(Interaction.instance.currentHovered, world);
-        bool named = headHover && NameShown(gui);
+        bool named = TargetPlate(out _);
         notes.Add(
             $"glow {before:0.##} before, {reached:0.##} at the hand (head hover {headHover}), name shown {named}"
         );
@@ -1179,14 +1463,14 @@ internal sealed partial class SelfTestRunner
 
         names.Value = true;
         yield return HoverOnHeadRay(world, head);
-        bool shown = NameShown(gui);
+        bool shown = NameShown(world);
         notes.Add($"UI.TargetNames on: name shown {shown}");
         if (!ReferenceEquals(Interaction.instance.currentHovered, world))
             fails.Add("the Apple never became the hovered target");
         else if (!shown)
             fails.Add("no name with UI.TargetNames on");
         else
-            yield return PromptDrawn("vr-133-target-names-eye");
+            yield return TargetPlateDrawn("vr-133-target-names-eye");
         Conclude(fails, notes);
     }
 
@@ -1305,7 +1589,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Holds <paramref name="world"/> on the head's ray until it is the hovered target (5 s at most), then
-    /// 0.4 s more for the prompt to settle.</summary>
+    /// 0.6 s more for its plate: the wait before a pickup's (<see cref="TargetPrompt.TakeSeconds"/>) and the fade.</summary>
     static IEnumerator HoverOnHeadRay(Item world, Transform head)
     {
         float until = Now + 5f;
@@ -1314,40 +1598,15 @@ internal sealed partial class SelfTestRunner
             HoldOnHeadRay(world, head);
             yield return null;
         }
-        for (float t = Now + 0.4f; Now < t; )
+        for (float t = Now + 0.6f; Now < t; )
         {
             HoldOnHeadRay(world, head);
             yield return null;
         }
     }
 
-    /// <summary>
-    /// vr.125: the ring for <paramref name="verb"/> is drawn where a player looking along
-    /// <paramref name="gaze"/> can make it out (<see cref="Readable(string, Vector3, Vector3, float, float, Vector3, List{string})"/>):
-    /// its image's larger world side as its size, its drawn opacity. <c>Drawn</c> alone passes a ring posed
-    /// off-screen or at zero size.
-    /// </summary>
-    static string GlyphReadable(string what, PromptVerb verb, Vector3 gaze, List<string> fails)
-    {
-        var root = TargetPrompt.DrawnRoot(verb);
-        if (root == null)
-        {
-            fails.Add(what + " not drawn");
-            return what + " not drawn";
-        }
-        var img = root.GetComponent<UnityEngine.UI.Image>();
-        var corners = new Vector3[4];
-        img.rectTransform.GetWorldCorners(corners);
-        float size = Mathf.Max(
-            Vector3.Distance(corners[0], corners[3]),
-            Vector3.Distance(corners[0], corners[1])
-        );
-        return Readable(what, root.position, root.forward, size, Alpha(img), gaze, fails);
-    }
-
-    /// <summary>The target name is drawn: the game shows it (GUIManager.cs:1076) and ui.spatial has not hidden it.</summary>
-    static bool NameShown(GUIManager gui) =>
-        gui.interactName.activeInHierarchy && !TargetPrompt.NameHidden;
+    /// <summary>The target's plate is drawn and names <paramref name="item"/>.</summary>
+    static bool NameShown(Item item) => TargetPlate(out var view) && view.Text == PickupPlate(item);
 
     static readonly MaterialPropertyBlock glowBlock = new();
 
@@ -1373,7 +1632,7 @@ internal sealed partial class SelfTestRunner
             )
                 return row;
         }
-        Plugin.Log.LogInfo($"[selftest] no VR Guide row {action} {topic} on screen");
+        Plugin.Log.LogInfo($"[selftest] no guide row {action} {topic} on show");
         return null;
     }
 }
