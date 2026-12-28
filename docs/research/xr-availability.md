@@ -37,7 +37,18 @@ Reading two registry values replaces the OpenVR init that took 2.1 s ("Measured"
 - So a launch that starts OpenXR clears a value that begins with `/`. `SetEnvironmentVariable` changes only the Windows-side copy: Wine keeps the Unix `environ` apart and copies back only two Ubisoft names when a process starts (`kernelbase/process.c`, `sync_env_var_to_unix`; Proton 9 has no such copy). The host's Linux loader inside wineopenxr still sees the player's choice.
 - `WINEXR_RUNTIME_JSON` forces a value into the game on any Proton (`get_initial_environment`), which tests the clearing without an old Proton.
 
-**Not measured yet:** the whole Windows path, and what SteamVR answers with the headset off or, on the rig, with ALVR disconnected (A-sleep below asks the same of OpenVR).
+**SteamVR on Linux, measured 2026-12-27** (Proton-CachyOS 11.0, SteamVR 2.19.7, ALVR's virtual headset): with SteamVR up and the headset there, `Auto` gives `headset Headset`, `Detected OpenXR` and VR. With no headset registered it gives `NoServer` and the game stays flat. With ALVR registered and its client never connected, or dropped after streaming, it gives `Headset`: VR starts and the session stops at `SYNCHRONIZED` with no picture. 0.5.0 does the same in all three cases, because ALVR keeps OpenVR's device 0 connected.
+
+**Windows, measured 2026-12-28** (Windows 11, SteamVR 2.19.7, Steam Frame, `Mode = Auto`):
+
+| Setup | `[detect]` | Result |
+| --- | --- | --- |
+| SteamVR stopped | `NoServer in 19 ms (vrserver not running)` | flat, SteamVR not started |
+| SteamVR up, headset not connected | `Failed in 238 ms (xrCreateInstance -2)`; SteamVR's log says `WirelessHmdNotConnected` | flat |
+| SteamVR up, Steam Frame connected, not worn | `Headset in 2492 ms (xrGetSystem 0)` | VR on `SteamVR/OpenXR`; the session waits at `SYNCHRONIZED` until someone wears it |
+| A stand-in `vrserver.exe` whose `steamxr_win64.json` names another runtime | `Headset in 59 ms` | VR on that runtime; the system's `ActiveRuntime` unchanged |
+
+**Not measured yet:** a worn headset on Windows, and SteamVR beside another vendor's active runtime.
 
 ## Sources and versions
 
@@ -266,4 +277,4 @@ What the runs settle:
 - **A-reload holds on Proton.** `vr.00-session` passed after the probe in R4 and in both A-wineserver launches. The probe loaded `openvr_api.dll`, ran the Background init and freed the DLL, and OpenXR then started.
 - **A-wineserver: not reproduced on direct Proton launches.** In seven timed quits, the prefix's wineserver exited 1 to 2 s after the game. The quit itself was either the self-test's own quit or a SIGTERM. A relaunch 26 s after a SteamVR-stopped quit (SteamVR was started in between) and one 36 s after a quit read a fresh key: 0, then 1. So the stale `state` window is about 2 s after the game exits, shorter than SteamVR takes to start. The runs used direct Proton launches, not Steam's own launch. Nothing in a Steam launch is known to keep the wineserver alive, but that path was not timed.
 - **`FnTable:IVRSystem_023` works under Proton.** The probe log lists every call through `GetTrackedDeviceClass(0)` and `VR_ShutdownInternal`. No "missing export" note appeared.
-- **Windows (N1 to N3) and A-sleep are not measured yet.** They need the Steam Frame PC (#260).
+- **N1 to N3 of the OpenVR probe were never measured on Windows**, and that probe is gone. What OpenXR answers there is in the table above. ALVR keeps device 0 connected without its client.
