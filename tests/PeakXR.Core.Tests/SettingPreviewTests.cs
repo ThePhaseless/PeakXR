@@ -211,7 +211,7 @@ public class SettingPreviewTests
     }
 
     [Fact]
-    public void Play_RunsForTheGivenSeconds_ForAGuideDemo()
+    public void Play_RunsForTheGivenSeconds()
     {
         var clock = new PreviewClock();
         clock.Play(6f);

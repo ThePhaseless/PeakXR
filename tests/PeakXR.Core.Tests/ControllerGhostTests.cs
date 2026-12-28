@@ -630,20 +630,4 @@ public class ControllerGhostTests
             ControllerLabels.Spot(VRControl.Menu, false, noMenu)
         );
     }
-
-    [Theory]
-    [InlineData(GuideButton.Grip, true, VRControl.Grip)]
-    [InlineData(GuideButton.Trigger, true, VRControl.Trigger)]
-    [InlineData(GuideButton.Lower, true, VRControl.Primary)]
-    [InlineData(GuideButton.Upper, true, VRControl.Secondary)]
-    [InlineData(GuideButton.Stick, true, VRControl.StickClick)]
-    [InlineData(GuideButton.StickClick, true, VRControl.StickClick)]
-    [InlineData(GuideButton.Menu, true, VRControl.Menu)]
-    [InlineData(GuideButton.None, false, VRControl.Trigger)]
-    public void ControlFor_MapsGuideButtons(GuideButton b, bool has, VRControl expected)
-    {
-        Assert.Equal(has, ControllerGhostModel.ControlFor(b, out var c));
-        if (has)
-            Assert.Equal(expected, c);
-    }
 }

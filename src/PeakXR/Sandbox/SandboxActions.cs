@@ -686,6 +686,51 @@ public static partial class SandboxActions
         return true;
     }
 
+    /// <summary>A warp target for standing on <paramref name="stand"/> (ground + 0.1 m): the game's warp moves the
+    /// body's centre there (Character.cs:1954-1960), so it is raised by the centre's height over the feet. A centre
+    /// sunk to the ground pops back up and lands off the spot (0.3 m at spawn, 1.1 m beside the test wall in run 32).
+    /// The lift is <see cref="StandLift"/>, read only from a standing body: the game's own ground contact
+    /// (<c>groundPos</c>, CharacterData.cs:64, written at CharacterMovement.cs:752), not a fresh ray, so a ledge
+    /// moved away this frame cannot zero it. Standing means <c>isGrounded</c> (:59), <c>groundedFor</c> (:113) over
+    /// 0.2 s, no <c>fallSeconds</c> (:231), not <c>isCrouching</c> (:158), <c>passedOut</c> (:19) or <c>dead</c>
+    /// (:336); <c>Center</c> is the torso (Character.cs:274).</summary>
+    internal static Vector3 CentreOver(Character c, Vector3 stand)
+    {
+        var d = c.data;
+        if (
+            d.isGrounded
+            && d.groundedFor > 0.2f
+            && d.fallSeconds <= 0f
+            && !d.passedOut
+            && !d.dead
+            && !d.isCrouching
+        )
+            StandLift = Mathf.Clamp(c.Center.y - d.groundPos.y - 0.1f, 0f, 1.2f);
+        return stand + Vector3.up * StandLift;
+    }
+
+    /// <summary>The centre's height over the feet, less the stand's 0.1 m, last read with the body standing
+    /// (<see cref="CentreOver"/>). A body mid-fall, lying after a fall or over no ground reads near zero: a warp with
+    /// that lift sank the centre into the vine test ledge, the body fell through and settled 12-14 m off (#142).
+    /// Before any standing read it holds the clamp's top, so a warp lands a little high and drops.</summary>
+    internal static float StandLift { get; private set; } = 1.2f;
+
+    /// <summary>Takes everything off the character with nothing dropped: the held item, the three belt slots, the overflow
+    /// slot (250) and the worn pack (3) with what is in it. The held one goes first, the way the pack takes it
+    /// (Backpack.cs:137): <c>EquipSlot(None)</c> alone would throw an item that has no pocket (CharacterItems.cs:498).</summary>
+    internal static void EmptyPlayer(Character c)
+    {
+        if (c.data.currentItem != null)
+            c.photonView.RPC("DestroyHeldItemRpc", RpcTarget.All);
+        foreach (byte slot in carrySlots)
+            if (c.player.GetItemSlot(slot) is { } carried && !carried.IsEmpty())
+                c.player.EmptySlot(Optionable<byte>.Some(slot));
+        // Also weighs the character again (CharacterItems.cs:540).
+        c.refs.items.EquipSlot(Optionable<byte>.None);
+    }
+
+    static readonly byte[] carrySlots = { 0, 1, 2, 250, 3 };
+
     public static bool JumpToSegment(Segment segment)
     {
         if (!Guard())

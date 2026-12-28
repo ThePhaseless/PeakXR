@@ -56,7 +56,7 @@ Drop the ring, glyph, label, hint line, teal spot, sounds and tint. Whether the 
 | R23 | PocketsFull | Grip or pickup with full pockets, up to three times per pickup (PhysicalInteraction.cs:945, :1161, :1232, :1328; InteractPatches.cs:422) | CUT | Wrist hotbar shows full slots; flat is silent (A/Item.cs:580) | Haptic once per attempt; also fixes #162 |
 | R24 | StuckToHand | Throw of a sticky item without enough swing (InteractPatches.cs:273) | KEEP | Throw is a swing in VR | none |
 | R25 | ItemWouldDrop | Per frame while a free hand nears rock with a non-pocketable item held (ClimbStow.cs:134) | CUT | Flat player learns climbing drops it (A/CharacterItems.cs:498); fires constantly near walls | Remove |
-| R26a | NotHere (scope) | Practice online, invite kiosk online, rope pump on someone else's rope (UI/Guide/GuideRows.cs:336; UI/Lobby/InviteNote.cs:64; Climb/ClimbHands.cs:765) | KEEP | Mod scope | Padlock → see G10 |
+| R26a | NotHere (scope) | Training island online, invite kiosk online, rope pump on someone else's rope (UI/Guide/GuideRows.cs, `Refuse`; UI/Lobby/InviteNote.cs:64; Climb/ClimbHands.cs:765) | KEEP | Mod scope | Padlock → see G10 |
 | R26b | NotHere (mouth) | Trigger with food away from the mouth (Physical/HeldGestures.cs:352) | CLARIFY | VR gesture, keep | A padlock for "bring it to your mouth" is wrong (#249); use the teal mouth Mark ("Raise your hand", :158) alone |
 | R27 | Stowed | Held item pocketed when a climb or grab starts (ClimbStow.cs:98; PhysicalInteraction.cs:2923) | CUT | Item leaves the hand and appears in the wrist hotbar, as flat | Remove (keep the THUNK at :2925 for a normal pickup) |
 | R28 | Dropped | Item fell on a climb; pack fell when lifting a friend (ClimbStow.cs:172; Social/SocialPatches.cs:304) | CUT | Visible as in flat | Remove |
@@ -113,7 +113,7 @@ Drop the ring, glyph, label, hint line, teal spot, sounds and tint. Whether the 
 | G14 | Danger `!` | WouldPetrify, DangerSoon | KEEP | Well known, two kept users | none |
 | G15 | Teal valid spot (double ring, line, chevron) | Any refusal with a `DenyHint` spot | CLARIFY | Shown also for game rules (stamina bar on the wrist, friends) | Only for reach, angle and "put the hand here" |
 | S1 | Refused note (falling) | Every Deny and Hover | KEEP | Core refusal sound | Not on hovers (S8) |
-| S2 | WouldWork note (rising) | After a refusal with a spot; also stash, air jump, pal jump, morale boost, practice step (PackStash.cs:159; BodyFeedback.cs:449; SocialHands.cs:1082; UI/Status/StatusPatches.cs:82) | CLARIFY | Means both "try there" and "done" | Keep as the success chime only; drop it after refusals; cut it from morale boost (game shows it) |
+| S2 | WouldWork note (rising) | After a refusal with a spot; also stash, air jump, pal jump, morale boost, lesson step done (PackStash.cs:159; BodyFeedback.cs:449; SocialHands.cs:1082; UI/Status/StatusPatches.cs:82) | CLARIFY | Means both "try there" and "done" | Keep as the success chime only; drop it after refusals; cut it from morale boost (game shows it) |
 | S3 | Notice bell | Inform, wall cue, controller lost, credits skippable, lunge/struggle prompt | KEEP | One meaning | Fewer users after R53a cut |
 | S4 | Transmit | Push-to-talk open/close (VoiceRuntime.cs:246) | KEEP | Clear | none |
 | S5 | Cancel (soft fall) | Released early, wheel closed on nothing, grip unlatched, sugar crash (InteractPatches.cs:108; RadialWheels.cs:345, :363; GripToggle.cs:68; Locomotion/EnvironmentCues.cs:263) | CLARIFY | A falling two-note like Refused (440→392 vs 520→390) | Silent, or a single short click |
@@ -261,7 +261,7 @@ KeepHolding is not about a timed hold released early. Its only raiser is the ham
 
 ### Known gap
 
-The NotHere hint, "Start it from the title", fits the practice row. It is wrong for the two other NotHere raisers: the rope pump on someone else's rope (Climb/ClimbHands.cs) and the invite kiosk online (UI/Lobby/InviteNote.cs). The gap predates this branch. The hint stays so the practice test (`PracticeTests`) holds. A per-site hint text is the fix.
+The NotHere hint, "Start it from the title", fits the training island's row. It is wrong for the two other NotHere raisers: the rope pump on someone else's rope (Climb/ClimbHands.cs) and the invite kiosk online (UI/Lobby/InviteNote.cs). The gap predates this branch. The hint stays so the refused start's test (`PracticeTests`) holds. A per-site hint text is the fix.
 
 ## 2026-12-28: hints at their target
 

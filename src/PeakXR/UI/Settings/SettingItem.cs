@@ -170,7 +170,7 @@ internal sealed class SettingItem
                 + "."
                 + row.Entry.Definition.Key,
             GuideRow { Action: GuideAction.Run } guide => "button." + guide.GetDisplayName(),
-            GuideRow { Action: GuideAction.Demo } guide => "guide." + guide.Topic,
+            GuideRow { Lesson: { } lesson } => "guide." + lesson,
             GuideRow guide => "guide." + guide.Action,
             InfoRow info => "info." + info.NameKey,
             _ => "game." + setting.GetType().FullName,

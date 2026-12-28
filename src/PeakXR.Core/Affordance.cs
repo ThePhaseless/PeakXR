@@ -37,7 +37,8 @@ public enum DenyReason : byte
     /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     ItemWouldDrop,
 
-    /// <summary>The VR practice was started online or in a run; it runs only from the title or the solo airport.</summary>
+    /// <summary>The training island or the item room was started online or in a run; they start only from the title or
+    /// the solo airport.</summary>
     NotHere,
 
     /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>

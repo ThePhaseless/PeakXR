@@ -688,6 +688,42 @@ public class PalmReachTests
     }
 
     [Fact]
+    public void WouldStart_TellsAPalmHeldOutFromHandsAtRest()
+    {
+        // The training island's friend, 2.4 m ahead. Seated or standing, the hands rest the same way under the eye.
+        var friend = new Vector3(0f, -0.6f, 2.4f);
+        var ahead = new Vector3(0.2f, -0.55f, 0.35f);
+        var thigh = new Vector3(0.2f, -0.75f, 0.3f);
+        var inward = -Vector3.UnitX;
+        var down = -Vector3.UnitY;
+        foreach (bool left in Sides)
+        {
+            Assert.True(Starts(ArmTo(friend), PalmOff(friend, 0f)));
+            Assert.True(Starts(ArmTo(friend), PalmOff(friend, 60f)));
+            Assert.False(Starts(ahead, inward));
+            Assert.False(Starts(ahead, down));
+            Assert.False(Starts(thigh, inward));
+            Assert.False(Starts(thigh, down));
+            Assert.False(Starts(HangHand, ToThigh));
+            Assert.True(PalmReach.MayBeBusy(S, thigh, down));
+
+            bool Starts(Vector3 hand, Vector3 palm) =>
+                PalmReach.WouldStart(
+                    Side(S, left),
+                    Side(hand, left),
+                    Side(palm, left),
+                    PalmReach.FacingDegrees(
+                        Side(S, left),
+                        Side(hand, left),
+                        Side(palm, left),
+                        Side(friend, left),
+                        caught: false
+                    )
+                );
+        }
+    }
+
+    [Fact]
     public void FacingDegrees_AZeroLengthLegFacesNobody()
     {
         TestUtil.Near(180f, PalmReach.FacingDegrees(S, S, Vector3.UnitZ, Vector3.UnitZ, false));

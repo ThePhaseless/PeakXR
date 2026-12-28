@@ -333,7 +333,6 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             ClosePause();
             yield return VRStep("vr.680-settings-tabs", 150f, SettingsTabsStep());
             SetupRestore();
-            GuideRows.ComfortFirst = false;
             if (VRRun)
                 EndHands();
             ClosePause();

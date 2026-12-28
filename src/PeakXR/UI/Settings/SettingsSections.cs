@@ -205,7 +205,7 @@ internal sealed class SettingsSections
         }
     }
 
-    /// <summary>The setup's steps and the choices before a practice are parts of Help, which stays lit.</summary>
+    /// <summary>The setup's steps are parts of Help, which stays lit.</summary>
     private void GatherView(SettingsView view)
     {
         var (title, hint, rows) = VRTab.ViewRows(view);

@@ -949,6 +949,23 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>The estimated shoulder the arm line starts from (tracking space).</summary>
     internal Vector3 ReachOutShoulder(bool left) => reachShoulder[left ? 0 : 1];
 
+    /// <summary>This hand would reach for <paramref name="who"/> as it is now, were they in trouble: its palm
+    /// (<see cref="PalmReach.WouldStart"/>), or its fist from a reach before, wherever the arm is (<see cref="Reaches"/>).</summary>
+    internal bool HeldOutTo(Character who, bool left)
+    {
+        if (kinds[left ? 0 : 1] == SocialKind.Reach)
+            return true;
+        var shoulder = Shoulder(left);
+        var hand = VRInput.Hand(left).Position.N();
+        var palm = Palm(left);
+        return PalmReach.WouldStart(
+            shoulder,
+            hand,
+            palm,
+            OffDegrees(who, VRRig.Instance, shoulder, hand, palm, caught: false)
+        );
+    }
+
     /// <summary>This hand's open palm is a reach now.</summary>
     internal bool ReachingOut(bool left) => palms[left ? 0 : 1].On;
 

@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
 using PeakXR.Interact.Climb;
 using PeakXR.VR;
 using Photon.Pun;
@@ -6,7 +8,8 @@ using UnityEngine;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>vr.43d: from a rope to a chain or vine and back, as the game allows (RopeSegment.cs:49-56, JungleVine.cs:96-108).</summary>
+/// <summary>vr.43d: from a rope to a chain or vine and back, as the game allows (RopeSegment.cs:49-56, JungleVine.cs:96-108);
+/// vr.42f and vr.43f: from either to the rock beside it.</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>
@@ -57,19 +60,9 @@ internal sealed partial class SelfTestRunner
         JungleVine vine = null;
         foreach (float turn in new[] { 0f, 30f, -30f, 60f })
         {
-            var to = near + Quaternion.Euler(0f, turn, 0f) * side * 6f;
-            if (!JungleVine.CheckVinePath(near, to, 0.05f, out var mid))
-                continue;
-            var go = PhotonNetwork.Instantiate(
-                shooter.vinePrefab.name,
-                near,
-                Quaternion.identity,
-                0
-            );
-            spawned.Add(go);
-            vine = go.GetComponent<JungleVine>();
-            vine.photonView.RPC("ForceBuildVine_RPC", RpcTarget.All, near, to, 0.05f, mid);
-            break;
+            vine = TestChain(shooter, near, near + Quaternion.Euler(0f, turn, 0f) * side * 6f);
+            if (vine != null)
+                break;
         }
         if (vine == null)
         {
@@ -252,6 +245,380 @@ internal sealed partial class SelfTestRunner
         else
             stepNote = note;
         yield return LetGoAll(c);
+    }
+
+    /// <summary>A shooter's chain between the two points; null when something is in its way.</summary>
+    JungleVine TestChain(VineShooter shooter, Vector3 from, Vector3 to)
+    {
+        if (!JungleVine.CheckVinePath(from, to, 0.05f, out var mid))
+            return null;
+        var go = PhotonNetwork.Instantiate(shooter.vinePrefab.name, from, Quaternion.identity, 0);
+        spawned.Add(go);
+        var vine = go.GetComponent<JungleVine>();
+        vine.photonView.RPC("ForceBuildVine_RPC", RpcTarget.All, from, to, 0.05f, mid);
+        return vine;
+    }
+
+    /// <summary>How far behind the line vr.42f and vr.43f put their rock (m): in reach. Under a chain the body is pressed against
+    /// it, and is pushed off as the chain is let go.</summary>
+    const float RockBehindLine = 0.45f;
+
+    /// <summary>How far before the rock a fist closes that is to take nothing (m): past the grab reach and its assist
+    /// (<c>ClimbRadius</c> and <c>ClimbReachAssist</c>, 0.3 m).</summary>
+    const float ShortOfRock = 0.5f;
+
+    /// <summary>What becomes of the fist on the rock before the line is let go.</summary>
+    enum RockFist
+    {
+        Stays,
+        MovedAway,
+        Opened,
+        TooFar,
+
+        /// <summary>The rock under it turns into a slope the game does not climb.</summary>
+        TurnedFlat,
+
+        /// <summary>The other hand goes from the rope to a chain that runs past this fist.</summary>
+        SecondLine,
+    }
+
+    /// <summary>
+    /// vr.42f and vr.43f: hanging from a rope, or from a shooter's chain (<paramref name="chain"/>), the free hand closes on
+    /// a wall behind it. The game climbs no wall from a line (CharacterClimbing.cs:595-610), so the fist waits: it feels the
+    /// rock, and pulled down it moves nothing. The other hand opens: the fist takes the rock, with the catch in that hand.
+    /// A fist moved off the rock, opened again or closed short of it takes nothing, nor does one whose rock has become too flat,
+    /// which is refused as any such grip is. Each with either hand.
+    /// </summary>
+    IEnumerator LineToRockStep(bool chain)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (!ClimbHands.RopeHands || !Interact.InteractConfig.Instance.PhysicalClimb)
+        {
+            stepSkip = "RopeHandOverHand or GrabToClimb off";
+            yield break;
+        }
+        // For its clear spot too: the chain hangs where the rope would. Short of the ground, where the shooter's own length
+        // piles up and never lies still beside a wall.
+        yield return HangRope(segments: 6.99f);
+        if (testRope == null)
+            yield break;
+        var stand = c.Center;
+        var ahead = Flat(rig.Head.forward);
+        var line = NearestRopeSegment(rig.Head.position, out _).position;
+        JungleVine vine = null;
+        if (chain)
+        {
+            testAnchor.SetActive(false);
+            testRope.gameObject.SetActive(false);
+            var shooter = FindItemComponent<VineShooter>();
+            var along = Vector3.Cross(Vector3.up, ahead) * 3f;
+            // Well over the eye: the body hangs 1 m under it (CharacterVineClimbing.cs:150), and one with its feet in the
+            // ground springs up as the chain is let go.
+            line = rig.Head.position + ahead * 0.4f + Vector3.up * 0.75f;
+            if (shooter != null)
+                vine = TestChain(shooter, line - along, line + along);
+            if (vine == null)
+            {
+                SetupSkip("no vine shooter, or no clear line for a test chain");
+                yield break;
+            }
+        }
+        // Its face half its 0.5 m before its middle.
+        var wall = SandboxActions.PlaceWall(line + ahead * (RockBehindLine + 0.25f), ahead);
+        if (wall == null)
+        {
+            Fail("no test wall");
+            yield break;
+        }
+        OnRestore(() =>
+        {
+            if (wall != null)
+                Destroy(wall);
+        });
+        yield return Wait(0.3f);
+
+        var notes = new List<string>();
+        foreach (
+            var fist in new[]
+            {
+                RockFist.Stays,
+                RockFist.MovedAway,
+                RockFist.Opened,
+                RockFist.TooFar,
+                RockFist.TurnedFlat,
+                RockFist.SecondLine,
+            }
+        )
+        foreach (bool hold in new[] { true, false })
+        {
+            // Under a chain the eye is 0.2 m from the hand and looks along the slab, past the reach.
+            if (chain && fist == RockFist.TurnedFlat)
+                continue;
+            if (chain && fist == RockFist.SecondLine)
+                continue;
+            yield return WarpTo(stand);
+            yield return TurnToward(stand + ahead, "at the line");
+            yield return TakeLine(hold);
+            if (stepOk)
+                yield return FromLineToRock(hold, fist, ahead, wall, notes);
+            if (!stepOk)
+            {
+                failNote = $"{Side(!hold)} fist, {fist}: {failNote}";
+                yield return LetGoAll(c);
+                yield break;
+            }
+            Script(true).Grip = Script(false).Grip = 0f;
+            yield return Wait(0.3f);
+            if (c.data.isClimbingAnything)
+                c.refs.climbing.StopAnyClimbing();
+            yield return HandsRelease();
+            yield return WaitFor(() => c.data.isGrounded, 3f);
+            wall.SetActive(true);
+        }
+        stepNote = string.Join("; ", notes);
+        yield return LetGoAll(c);
+
+        IEnumerator TakeLine(bool hold)
+        {
+            if (!chain)
+            {
+                yield return RopeStill();
+                yield return GrabRope(hold);
+                if (stepOk)
+                    yield return PullDown(hold, 0.2f, 0.4f);
+                yield return Wait(0.5f);
+                yield break;
+            }
+            var side = Vector3.Cross(Vector3.up, ahead) * (hold ? -0.15f : 0.15f);
+            var spot = NearestVinePoint(vine, line + side);
+            yield return MoveTo(hold, () => spot, 0.5f);
+            yield return GripTo(hold, 1f, 0.1f);
+            yield return Until(
+                () => c.data.isVineClimbing,
+                2f,
+                "the grip does not take the chain: "
+                    + TraversalGrips.LastNote
+                    + "; "
+                    + Interact.PhysicalInteraction.LastGripNote
+            );
+            if (stepOk)
+                yield return WaitFor(() => !c.refs.vineClimbing.Sliding(), 4f);
+            yield return Wait(0.5f);
+        }
+    }
+
+    /// <summary>From the line in the <paramref name="hold"/> hand: the other hand's <paramref name="fist"/>, then the line let
+    /// go, and what came of it.</summary>
+    IEnumerator FromLineToRock(
+        bool hold,
+        RockFist fist,
+        Vector3 outward,
+        GameObject wall,
+        List<string> notes
+    )
+    {
+        var c = Character.localCharacter;
+        bool free = !hold;
+        bool OnLine() => c.data.isRopeClimbing || c.data.isVineClimbing;
+        if (fist == RockFist.TooFar)
+        {
+            if (!RockBesideLine(free, outward, out var rock))
+                yield break;
+            yield return MoveTo(free, () => rock.point + rock.normal * ShortOfRock, 0.5f);
+            yield return GripTo(free, 1f, 0.1f);
+        }
+        else
+            yield return TakeRockFromLine(free, outward);
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.3f);
+        if (!OnLine() || c.data.isClimbing)
+        {
+            Fail(
+                $"the closed fist left the line: on it {OnLine()}, on the wall {c.data.isClimbing}"
+            );
+            yield break;
+        }
+        float moved = 0f;
+        var at = Script(free).Position;
+        switch (fist)
+        {
+            case RockFist.Stays:
+                // Down along the rock: a hand that held the body would lift it by as much.
+                var from = c.Center;
+                yield return MoveTrack(free, at + Vector3.down * 0.2f, 0.4f);
+                yield return Wait(0.3f);
+                moved = c.Center.y - from.y;
+                yield return MoveTrack(free, at, 0.3f);
+                if (Mathf.Abs(moved) > 0.08f)
+                {
+                    Fail(F($"the waiting fist moves the body {moved:0.00} m for a 0.20 m pull"));
+                    yield break;
+                }
+                break;
+            case RockFist.MovedAway:
+                var back = VRRig.Instance.Origin.InverseTransformDirection(-outward);
+                yield return MoveTrack(free, at + back * ShortOfRock, 0.4f);
+                break;
+            case RockFist.Opened:
+                yield return GripTo(free, 0f, 0.1f);
+                break;
+            case RockFist.TurnedFlat:
+                // A slab through the same point, 40 degrees off the level: small, for the body hangs right before it.
+                var hand = VRRig.Instance.Hand(free).position + outward * 0.04f;
+                var up =
+                    Vector3.up * Mathf.Cos(40f * Mathf.Deg2Rad)
+                    - outward * Mathf.Sin(40f * Mathf.Deg2Rad);
+                wall.SetActive(false);
+                var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                spawned.Add(slab);
+                slab.name = "PeakXR_TestSlope";
+                slab.layer = LayerMask.NameToLayer("Map");
+                slab.transform.SetPositionAndRotation(
+                    hand - up * 0.05f,
+                    Quaternion.LookRotation(up)
+                );
+                slab.transform.localScale = new Vector3(0.4f, 0.4f, 0.1f);
+                Physics.SyncTransforms();
+                break;
+            case RockFist.SecondLine:
+                yield return ToSecondLine(hold, outward, notes);
+                yield break;
+        }
+        yield return Wait(0.2f);
+        float cues = CueMark();
+        int mark = Interact.PulseTrace.Mark;
+        float since = Time.unscaledTime;
+        yield return GripTo(hold, 0f, 0.1f);
+        yield return WaitFor(() => !OnLine(), 1f);
+        float off = Now;
+        var hung = c.Center;
+        yield return WaitFor(() => c.data.isClimbing, 1f);
+        float took = Now - off;
+        var body = c.Center - hung;
+        yield return Wait(0.1f);
+        // The grab's own pulse: the surface's, or the catch of a fall.
+        bool felt = Interact
+            .PulseTrace.Since(mark, since)
+            .Split(';')
+            .Any(p => p.Contains(free ? " L " : " R ") && p.Contains("CatchPulse"));
+        string note = F(
+            $"{Side(free)} {fist}: off the line {!OnLine()}, on the wall {c.data.isClimbing} after {took:0.00} s, its hand on {Interact.PhysicalInteraction.HandAction(free)}, grab felt {felt}, waiting pull {moved:0.00} m, the body then moved {body.y:0.00} m up and {Vector3.Dot(body, outward):0.00} m to the rock, last refusal {UI.Affordances.Affordance.LastReason}"
+        );
+        notes.Add(note);
+        bool takes = fist == RockFist.Stays;
+        if (
+            OnLine()
+            || c.data.isClimbing != takes
+            || (
+                takes
+                && (
+                    !felt
+                    || Interact.PhysicalInteraction.HandAction(free) != Core.GripPressAction.Climb
+                )
+            )
+        )
+            Fail(note + "; " + Interact.PhysicalInteraction.LastGripNote);
+        else if (fist == RockFist.TurnedFlat)
+            yield return ExpectCue(free, Core.DenyReason.TooFlat, cues, within: 3f, seen: false);
+        foreach (var o in spawned)
+            if (o != null && o.name == "PeakXR_TestSlope")
+                Destroy(o);
+    }
+
+    /// <summary>A chain through the <paramref name="hold"/> hand on the rope and 0.15 m past the fist on the rock, nearer than a grab
+    /// lets a closed hand hold on (<c>ClimbHands.Adopt</c>, 0.24 m). The hold hand opens and closes on it: that hand holds the
+    /// chain, and the fist still waits.</summary>
+    IEnumerator ToSecondLine(bool hold, Vector3 outward, List<string> notes)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        bool free = !hold;
+        var from = rig.Hand(hold).position;
+        var past = rig.Hand(free).position - outward * 0.15f;
+        var along = (past - from).normalized;
+        var shooter = FindItemComponent<VineShooter>();
+        var vine =
+            shooter != null ? TestChain(shooter, from - along * 3f, past + along * 0.1f) : null;
+        if (vine == null)
+        {
+            Fail("set-up: no chain past both hands");
+            yield break;
+        }
+        yield return Wait(0.2f);
+        yield return GripTo(hold, 0f, 0.05f);
+        yield return GripTo(hold, 1f, 0.05f);
+        yield return Until(
+            () => c.data.isVineClimbing && ClimbHands.HandAnchored(hold),
+            1f,
+            "the hand does not go from the rope to the chain: "
+                + TraversalGrips.LastNote
+                + "; "
+                + Interact.PhysicalInteraction.LastGripNote
+        );
+        if (!stepOk)
+            yield break;
+        float gap = ClimbHands.VineDistance(vine, rig.Hand(free).position);
+        bool anchored = ClimbHands.HandAnchored(free);
+        bool waits = Interact.PhysicalInteraction.WaitsOnRock(free);
+        string note = F(
+            $"{Side(free)} SecondLine: the chain {gap:0.00} m past the fist, which holds it {anchored} and waits {waits}"
+        );
+        notes.Add(note);
+        if (gap > ClimbHands.LineRadius * 2f)
+            Fail("set-up: too far to hold on by mistake: " + note);
+        else if (anchored || !waits)
+            Fail(note);
+        yield return GripTo(hold, 0f, 0.05f);
+        yield return Wait(0.4f);
+        PhotonNetwork.Destroy(vine.gameObject);
+    }
+
+    /// <summary>The rock a hand on a rope or chain takes with the other one: under the eye and to its own side, off the
+    /// line's reach (<see cref="ClimbHands.LineRadius"/>). Fails the step without any.</summary>
+    bool RockBesideLine(bool left, Vector3 outward, out RaycastHit rock)
+    {
+        var rig = VRRig.Instance;
+        var from =
+            rig.Hand(!left).position
+            - outward * 0.4f
+            + Vector3.Cross(Vector3.up, outward)
+                * ((ClimbHands.LineRadius + 0.2f) * (left ? -1f : 1f));
+        from.y = rig.Head.position.y - 0.1f;
+        if (Terrain(from, outward, 1.5f, out rock))
+            return true;
+        Fail("no rock beside the line");
+        return false;
+    }
+
+    /// <summary>With the other hand on a rope or chain, the <paramref name="left"/> hand closes on the rock beside it and
+    /// feels it.</summary>
+    IEnumerator TakeRockFromLine(bool left, Vector3 outward)
+    {
+        if (!RockBesideLine(left, outward, out var rock))
+            yield break;
+        yield return MoveTo(left, () => rock.point + rock.normal * 0.04f, 0.5f);
+        if (OverReach(left) is { } far)
+        {
+            Fail(far);
+            yield break;
+        }
+        float mark = CueMark();
+        // Kept on the rock while it closes: the body sways on the line.
+        for (float start = Now, t = 0f; t < 1f; )
+        {
+            t = Mathf.Clamp01((Now - start) / 0.1f);
+            SetHand(
+                left,
+                VRRig.Instance.Origin.InverseTransformPoint(rock.point + rock.normal * 0.04f)
+            );
+            Script(left).Grip = t;
+            yield return null;
+        }
+        yield return ExpectFeel(left, Core.CueFeel.Contact, mark);
+        if (!stepOk)
+            failNote += "; " + Interact.PhysicalInteraction.LastGripNote;
     }
 
     /// <summary>The drawn chain's point nearest <paramref name="world"/>: its collider joints, as

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
@@ -73,6 +74,10 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.43d-rope-to-vine", 90f, RopeToVineStep());
         yield return WarpBack();
+        yield return Restoring("vr.42f-rope-to-rock", 180f, LineToRockStep(chain: false));
+        yield return WarpBack();
+        yield return Restoring("vr.43f-chain-to-rock", 180f, LineToRockStep(chain: true));
+        yield return WarpBack();
         yield return HandStep("vr.44-piton-hang", 30f, PitonStep());
         yield return Restoring("vr.46-lunge", 45f, LungeStep());
         yield return ClimbSteps();
@@ -97,7 +102,7 @@ internal sealed partial class SelfTestRunner
         // A lip within 60 m and a warp onto it; back to spawn after.
         yield return Restoring("vr.420b-ledge-spot", 30f, LedgeSpotStep());
         yield return WarpBack();
-        yield return Restoring("vr.47e-arrive-in-closed-grip", 30f, ArriveInClosedGripStep());
+        yield return Restoring("vr.47e-arrive-in-closed-grip", 75f, ArriveInClosedGripStep());
         yield return Restoring("vr.238-grip-toggle-item", 25f, GripToggleItemStep());
         yield return Restoring(
             "vr.441-grip-toggle-unlatch-no-use",
@@ -210,28 +215,8 @@ internal sealed partial class SelfTestRunner
         return true;
     }
 
-    /// <summary>A warp target for standing on <paramref name="stand"/> (ground + 0.1 m): the game's warp moves the
-    /// body's centre there (Character.cs:1954-1960), so it is raised by the centre's height over the feet. A centre
-    /// sunk to the ground pops back up and lands off the spot (0.3 m at spawn, 1.1 m beside the test wall in run 32).
-    /// The lift is <see cref="standLift"/>, read only from a standing body: the game's own ground contact
-    /// (<c>groundPos</c>, CharacterData.cs:64, written at CharacterMovement.cs:752), not a fresh ray, so a ledge
-    /// moved away this frame cannot zero it. Standing means <c>isGrounded</c> (:59), <c>groundedFor</c> (:113) over
-    /// 0.2 s, no <c>fallSeconds</c> (:231), not <c>isCrouching</c> (:158), <c>passedOut</c> (:19) or <c>dead</c>
-    /// (:336); <c>Center</c> is the torso (Character.cs:274).</summary>
-    static Vector3 CentreOver(Character c, Vector3 stand)
-    {
-        var d = c.data;
-        if (
-            d.isGrounded
-            && d.groundedFor > 0.2f
-            && d.fallSeconds <= 0f
-            && !d.passedOut
-            && !d.dead
-            && !d.isCrouching
-        )
-            standLift = Mathf.Clamp(c.Center.y - d.groundPos.y - 0.1f, 0f, 1.2f);
-        return stand + Vector3.up * standLift;
-    }
+    /// <inheritdoc cref="SandboxActions.CentreOver"/>
+    static Vector3 CentreOver(Character c, Vector3 stand) => SandboxActions.CentreOver(c, stand);
 
     /// <summary>Back to the spawn, standing on the ground under it. The game's own command (<c>Character.WarpToSpawn</c>,
     /// Character.cs:2338) puts the centre on the spawn point, 0.11 m over the beach's sand: 295 of 432 logged warps read
@@ -245,12 +230,6 @@ internal sealed partial class SelfTestRunner
                 CentreOver(c, StandUnder(SpawnPoint.allSpawnPoints[0].transform.position))
             );
     }
-
-    /// <summary>The centre's height over the feet, less the stand's 0.1 m, last read with the body standing
-    /// (<see cref="CentreOver"/>). A body mid-fall, lying after a fall or over no ground reads near zero: a warp with
-    /// that lift sank the centre into the vine test ledge, the body fell through and settled 12-14 m off (#142).
-    /// Before any standing read it holds the clamp's top, so a warp lands a little high and drops.</summary>
-    static float standLift = 1.2f;
 
     /// <summary>Face above the grip vr.46 needs: the 0.4 m pull, the ~1.4 m jump and the catch above the body. Run 29's
     /// wall (1.2 m proven) ran out under the jump, the game ended the climb and there was nothing left to catch.</summary>
@@ -1115,6 +1094,22 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>Until <see cref="testRope"/> hangs still: a warp beside it or a new wall behind it sets it swinging.</summary>
+    IEnumerator RopeStill()
+    {
+        float Fastest() =>
+            testRope
+                .GetRopeSegments()
+                .Max(segment => segment.GetComponent<Rigidbody>().linearVelocity.magnitude);
+        float from = Now;
+        yield return WaitFor(() => Fastest() < 0.3f, 10f);
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] the rope's fastest part at {Fastest():0.00} m/s after {Now - from:0.0} s"
+            )
+        );
+    }
+
     /// <summary>The test rope's segment nearest <paramref name="world"/>, read now, and its distance.</summary>
     Transform NearestRopeSegment(Vector3 world, out float distance)
     {
@@ -1381,7 +1376,7 @@ internal sealed partial class SelfTestRunner
     /// the hand landed past the reach guard by a varying amount (#142). The stand needs room and the body has to land
     /// on it, or the next point along the vine is tried; with none the step fails as setup. A retry after a fall
     /// lifted the centre by a near-zero read of the fallen body, so it sank into the ledge and slid off (#142): the
-    /// warp now takes <see cref="standLift"/>, and each try names the lift it used. The game's wind blew the body off
+    /// warp now takes <see cref="SandboxActions.StandLift"/>, and each try names the lift it used. The game's wind blew the body off
     /// the ledge on every try of a step now and then (#142): <see cref="CalmWind"/> stills it for the step.
     /// </summary>
     IEnumerator VineLedge()
@@ -1436,13 +1431,13 @@ internal sealed partial class SelfTestRunner
                 vineSpot = marker;
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {standLift:0.00} m; {(wind.Length > 0 ? wind : "no wind zone over the stand")}"
+                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {SandboxActions.StandLift:0.00} m; {(wind.Length > 0 ? wind : "no wind zone over the stand")}"
                     )
                 );
                 yield break;
             }
             tried += F(
-                $"{along:0.0} along it: the body settled {off:0.00} m off {feet}, lift {standLift:0.00} m; "
+                $"{along:0.0} along it: the body settled {off:0.00} m off {feet}, lift {SandboxActions.StandLift:0.00} m; "
             );
         }
         Fail(
@@ -2595,7 +2590,7 @@ internal sealed partial class SelfTestRunner
     /// vr.47e: an item that arrives in a hand whose grip is already closed is not the grip's to throw
     /// (<see cref="ReleaseArming"/>). The right hand holds an Apple with its grip closed; a second item is given (the
     /// game equips it, CharacterItems.cs:457) and a fast release follows: the new item stays in hand. Closing the grip
-    /// on it again and the same release throws it.
+    /// on it again and the same release throws it. Then with items of one kind (<see cref="SameKindStep"/>).
     /// </summary>
     IEnumerator ArriveInClosedGripStep()
     {
@@ -2652,7 +2647,88 @@ internal sealed partial class SelfTestRunner
         else if (!thrown)
             Fail("a fresh close and fast release did not throw: " + note);
         else
+        {
             Note(note);
+            yield return SameKindStep(apple, left);
+        }
+    }
+
+    /// <summary>
+    /// The grip on an Apple without data on the ground (as the game leaves one whose script it switched off before its
+    /// start) lets go of that Apple as the hand opens. With another of the kind in its place meanwhile it lets go of nothing: one
+    /// from a pocket, and one handed over after the first was eaten.
+    /// </summary>
+    IEnumerator SameKindStep(Item apple, bool left)
+    {
+        var c = Character.localCharacter;
+        yield return HandsRelease();
+        foreach (var other in new[] { "none", "from a pocket", "handed over" })
+        {
+            SandboxActions.EmptyPlayer(c);
+            yield return Wait(0.5f);
+            if (other == "from a pocket")
+            {
+                SandboxActions.GiveItem(apple, left);
+                yield return Until(() => Holding(apple), 5f, "given Apple not in hand");
+                c.refs.items.EquipSlot(Zorro.Core.Optionable<byte>.None);
+                yield return Until(() => HeldItem() == null, 3f, "the first Apple is not pocketed");
+            }
+            if (!stepOk)
+                yield break;
+            // The game takes no pickup within 0.25 s of an equip (Item.cs:580).
+            yield return Wait(0.5f);
+            HeadFrame(out var head, out var forward, out _);
+            var lies = SpawnTestItem(
+                AppleFragment,
+                VRRig.Instance.Origin.TransformPoint(head + forward * 0.45f + Vector3.down * 0.3f)
+            );
+            if (lies == null)
+                yield break;
+            yield return Wait(0.3f);
+            lies.data = null;
+            yield return MoveTo(left, () => lies != null ? lies.Center() : HandFront(left), 0.4f);
+            yield return GripTo(left, 1f, 0.1f);
+            yield return Until(
+                () => Holding(apple),
+                3f,
+                "the grip does not take the Apple: "
+                    + PeakXR.Interact.PhysicalInteraction.LastGripNote
+            );
+            if (!stepOk)
+                yield break;
+            var grabbed = HeldItem();
+            yield return Wait(0.5f);
+            if (other == "from a pocket")
+                c.refs.items.EquipSlot(Zorro.Core.Optionable<byte>.Some(0));
+            else if (other == "handed over")
+            {
+                SandboxActions.EmptyPlayer(c);
+                yield return Until(() => HeldItem() == null, 2f, "the Apple is not gone");
+                yield return Wait(0.3f);
+                SandboxActions.GiveItem(apple, left);
+            }
+            if (other != "none")
+                yield return Until(
+                    () => HeldItem() != grabbed && Holding(apple),
+                    5f,
+                    $"no other Apple {other}"
+                );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.3f);
+            bool armed = PeakXR.Interact.PhysicalInteraction.GripHolds(left);
+            yield return GripTo(left, 0f, 0.4f);
+            yield return Wait(0.8f);
+            bool kept = Holding(apple);
+            Note($"grip on an Apple, another {other}: armed {armed}, kept {kept}");
+            if (kept != (other != "none"))
+                Fail($"grip on an Apple, another {other}: the open hand keeps it {kept}");
+            if (HeldItem() != null)
+                spawned.Add(HeldItem().gameObject);
+            if (!stepOk)
+                yield break;
+        }
+        SandboxActions.EmptyPlayer(c);
     }
 
     /// <summary>

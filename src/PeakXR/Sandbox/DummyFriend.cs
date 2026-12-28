@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Framework;
@@ -10,15 +11,55 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// A second player body for the self-test's friend steps, so A's side of every friend interaction runs on one machine
-/// with no second account. Self-test only: <see cref="SelfTestFeature"/> installs the patches below on a
-/// <c>-peakxr-selftest</c> launch, and only the runner spawns it. The body is the game's own <c>Character</c> prefab,
-/// owned by the local actor (<c>IsMine</c>) but never <see cref="Character.localCharacter"/>, so it reads no input and
-/// runs the friend's own owner code; the patches keep it out of the player's identity (registration, voice, global
-/// data).
+/// A second player body with no second account, so the player's side of every friend interaction runs on one machine:
+/// the self-test's friend steps, and any feature that needs a friend to practise on offline. Whoever spawns one calls
+/// <see cref="PatchOnce"/> in its Install first; the patches below do nothing without a dummy. The body is the game's
+/// own <c>Character</c> prefab, owned by the local actor (<c>IsMine</c>) but never <see cref="Character.localCharacter"/>,
+/// so it reads no input and runs the friend's own owner code; the patches keep it out of the player's identity
+/// (registration, voice, global data). In the comments, A is the player and B the friend.
 /// </summary>
 internal static class DummyFriend
 {
+    static readonly Type[] Patches =
+    {
+        typeof(DummyRegisterPatch),
+        typeof(DummyVoicePatch),
+        typeof(DummyDataPatch),
+        typeof(DummyConsumePatch),
+        typeof(DummyPackViewPatch),
+        typeof(DummyClimbPatch),
+    };
+
+    // Its own Harmony, as SelfTestProgressGuard's: a feature's rollback must not take the patches from the next one.
+    static readonly Harmony harmony = new(MyPluginInfo.PLUGIN_GUID + ".dummy-friend");
+    static bool patched;
+
+    // Character.characterName's private setter (Character.cs:278).
+    static Action<Character, string> setName;
+
+    /// <summary>Applies every <see cref="Patches"/> class once, whichever feature installs first. Throws (and leaves
+    /// none applied) when a target is missing.</summary>
+    internal static void PatchOnce()
+    {
+        if (patched)
+            return;
+        try
+        {
+            setName = GameMember.Delegate<Action<Character, string>>(
+                typeof(Character),
+                "set_characterName"
+            );
+            foreach (var patch in Patches)
+                harmony.CreateClassProcessor(patch).Patch();
+        }
+        catch
+        {
+            harmony.UnpatchSelf();
+            throw;
+        }
+        patched = true;
+    }
+
     /// <summary>The dummy's body, or null.</summary>
     public static Character Body { get; private set; }
 
@@ -35,10 +76,17 @@ internal static class DummyFriend
     internal static CharacterData Leaving;
 
     /// <summary>Spawns the dummy at <paramref name="at"/> facing <paramref name="yaw"/>; false with
-    /// <paramref name="why"/> when the game refused.</summary>
-    public static bool Spawn(Vector3 at, float yaw, out string why)
+    /// <paramref name="why"/> when the game refused. Prompts call it <paramref name="name"/>, or by the player's own
+    /// name when null.</summary>
+    public static bool Spawn(Vector3 at, float yaw, out string why, string name = null)
     {
         why = null;
+        // Unpatched, the new body would take the player's registration and voice.
+        if (!patched)
+        {
+            why = "the dummy's patches are not applied";
+            return false;
+        }
         // Character.Awake makes any IsMine body the local character (Character.cs:332-336); put the player back before
         // a frame runs.
         var keep = Character.localCharacter;
@@ -75,10 +123,56 @@ internal static class DummyFriend
         body.Start();
         if (body.refs.interactible != null)
             body.refs.interactible.character = body;
-        // No rename: Character.Awake (:337) and Start (:503) both name it, and nothing reads the name.
+        // The object's own name stays: Character.Awake (:337) and Start (:503) both set it, and nothing reads it.
+        if (name != null)
+            body.StartCoroutine(KeepName(body, name));
         body.data.lookValues = new Vector2(yaw, 0f);
         Body = body;
         return true;
+    }
+
+    /// <summary>Every frame, because <c>Character.Awake</c> writes the owner's name, the player's, from platform
+    /// callbacks (Character.cs:338-352) that may answer after the spawn. Ends with the body.</summary>
+    static IEnumerator KeepName(Character body, string name)
+    {
+        while (body != null)
+        {
+            if (body.characterName != name)
+                setName(body, name);
+            yield return null;
+        }
+    }
+
+    /// <summary>Webs the dummy, which must be there; false when the game refused.</summary>
+    public static bool Web() =>
+        // tools/MpObserver/Observer.cs:904-911.
+        Body.refs.afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Web, 0.6f);
+
+    /// <summary>Passes the dummy out, which must be there and awake; false when its statuses will not keep it down.
+    /// <paramref name="hungry"/>: Hunger alone did it, not the Injury that fills in for a refused one.</summary>
+    public static bool PassOut(out bool hungry)
+    {
+        // Observer.cs:882-903, on the dummy: the game's PassOut command starves and passes out the local
+        // character (Character.cs:1025-1030, CharacterAfflictions.cs:1420-1423). Injury fills a refused Hunger.
+        var afflictions = Body.refs.afflictions;
+        afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Hunger, 1f);
+        hungry = afflictions.statusSum >= 1f;
+        if (!hungry)
+            afflictions.AddStatus(CharacterAfflictions.STATUSTYPE.Injury, 1f);
+        Body.refs.view.RPC("RPCA_PassOut", RpcTarget.All);
+        return afflictions.statusSum >= 1f;
+    }
+
+    /// <summary>Wakes the dummy, which must be there; false when it was dead and is despawned instead.</summary>
+    public static bool Wake()
+    {
+        // Never the revive RPC: it writes reconnect data under the player's user id (Character.cs:1842-1864).
+        // Cleared statuses let the owner un-pass itself 3 s on (Character.cs:577-583).
+        Body.refs.afflictions.ClearAllStatus(excludeCurse: false, excludePetrify: false);
+        if (!Body.data.dead)
+            return true;
+        Despawn();
+        return false;
     }
 
     /// <summary>Drops any carry, takes the body out of <see cref="Character.AllCharacters"/> at once (so no scan picks
@@ -99,7 +193,7 @@ internal static class DummyFriend
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning("[selftest] dummy carry break: " + e.Message);
+            Plugin.Log.LogWarning("[sandbox] dummy carry break: " + e.Message);
         }
         // Character.OnDestroy's own Remove (Character.cs:306-308) is then a no-op.
         Character.AllCharacters.Remove(body);
@@ -110,7 +204,7 @@ internal static class DummyFriend
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning("[selftest] dummy destroy: " + e.Message);
+            Plugin.Log.LogWarning("[sandbox] dummy destroy: " + e.Message);
         }
     }
 }

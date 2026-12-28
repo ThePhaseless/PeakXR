@@ -7,7 +7,6 @@ using PeakXR.Framework;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
-using PeakXR.UI.Guide;
 using PeakXR.UI.Keyboard;
 using PeakXR.UI.Lobby;
 using PeakXR.UI.Passport;
@@ -90,7 +89,7 @@ internal sealed partial class SelfTestRunner
         if (GUIManager.InPauseMenu)
             ClosePause();
         yield return ScreenHandStep("vr.120-invite-offline", 10f, InviteOfflineStep());
-        // WP6 gap round: try-on by touch, the wait refusal, the modal bell and the communication guide rows.
+        // WP6 gap round: try-on by touch, the wait refusal and the modal bell.
         yield return ScreenHandStep("vr.129-passport-try-on", 20f, PassportTryOnStep());
         ClosePassport();
         yield return Wait(0.6f);
@@ -108,12 +107,6 @@ internal sealed partial class SelfTestRunner
             ClosePause();
             yield return Wait(0.3f);
         }
-        yield return VRStep("vr.132-guide-comms-rows", 25f, GuideCommsStep());
-        if (guideStage != null)
-            Destroy(guideStage);
-        yield return VRStep("vr.134-guide-new-rows", 80f, GuideNewRowsStep());
-        if (guideStage != null)
-            Destroy(guideStage);
     }
 
     /// <summary>A screen step driven by scripted hands, which go back to the idle pose afterwards; no settle or
@@ -809,9 +802,6 @@ internal sealed partial class SelfTestRunner
     /// <summary>The fake load flag vr.130 set, cleared again whatever the step's verdict.</summary>
     bool fakeLoading;
 
-    /// <summary>vr.132's demo stage, destroyed whatever the step's verdict.</summary>
-    GameObject guideStage;
-
     /// <summary>LoadingScreenHandler's private load flag (A/LoadingScreenHandler.cs:26, read by <c>loading</c> :30).</summary>
     void LoadingFlag(bool on)
     {
@@ -1225,178 +1215,6 @@ internal sealed partial class SelfTestRunner
                     $"one poke on the {what} gave {MenuPoke.Clicks - clicks} click(s), the last on '{(MenuPoke.LastClicked != null ? MenuPoke.LastClicked.name : "nothing")}'"
                 );
         }
-    }
-
-    /// <summary>The guide rows added for review row 12, plus the eat demo's new trigger refusal.</summary>
-    static readonly GuideTopic[] NewGuideTopics =
-    {
-        GuideTopic.Eat,
-        GuideTopic.Socket,
-        GuideTopic.ReleaseDrop,
-        GuideTopic.EdgeRing,
-        GuideTopic.FirstLabel,
-        GuideTopic.RopePump,
-        GuideTopic.Chest,
-        GuideTopic.GroundPickup,
-        GuideTopic.HelpUp,
-        GuideTopic.Carry,
-        GuideTopic.Feed,
-        GuideTopic.Struggle,
-        GuideTopic.Hammer,
-        GuideTopic.Glider,
-        GuideTopic.GiveUp,
-    };
-
-    /// <summary>vr.134: every guide row added for the newer mechanics opens: its demo plays a loop on a ghost stage
-    /// (<see cref="GhostDemo"/>, the stage a guide row opens) and sounds its cue at least once; and the practice lists the
-    /// Refused and Recenter drills (PracticeFlow.Stations).</summary>
-    IEnumerator GuideNewRowsStep()
-    {
-        var rig = VRRig.Instance;
-        if (rig == null || rig.Head == null)
-        {
-            Fail("no rig");
-            yield break;
-        }
-        guideStage = new GameObject("PeakXR_SelfTestGuide");
-        var flat = Vector3.ProjectOnPlane(rig.Head.forward, Vector3.up).normalized;
-        guideStage.transform.SetPositionAndRotation(
-            rig.Head.position + flat * 0.8f,
-            Quaternion.LookRotation(-flat, Vector3.up)
-        );
-        var demo = new GhostDemo("Demo", guideStage.transform);
-        var fails = new System.Collections.Generic.List<string>();
-        foreach (var topic in NewGuideTopics)
-        {
-            demo.Play(topic);
-            float until = Now + GuideTable.Get(topic).Loop + 0.2f;
-            while (Now < until)
-            {
-                demo.Tick(Time.unscaledDeltaTime, 1f, rig.Head);
-                yield return null;
-            }
-            if (!demo.Alive || demo.Topic != topic)
-                fails.Add($"{topic} demo not showing");
-            else if (demo.SoundsPlayed < 1)
-                fails.Add($"{topic} played no cue sound in a loop");
-        }
-        demo.Destroy();
-        foreach (var drill in new[] { Core.PracticeStation.Refused, Core.PracticeStation.Recenter })
-            if (System.Array.IndexOf(PracticeFlow.Stations, drill) < 0)
-                fails.Add($"practice has no {drill} drill");
-        Conclude(
-            fails,
-            new System.Collections.Generic.List<string>
-            {
-                $"{NewGuideTopics.Length} rows played a loop with a cue; drills Refused and Recenter listed",
-            }
-        );
-    }
-
-    /// <summary>vr.132: the VR Guide demos for ping, talk, mute and spectate each play a loop on a ghost stage in front
-    /// of you (the stage a guide row opens, <see cref="GhostDemo"/>) and sound their cue at least once.</summary>
-    IEnumerator GuideCommsStep()
-    {
-        var rig = VRRig.Instance;
-        if (rig == null || rig.Head == null)
-        {
-            Fail("no rig");
-            yield break;
-        }
-        guideStage = new GameObject("PeakXR_SelfTestGuide");
-        var flat = Vector3.ProjectOnPlane(rig.Head.forward, Vector3.up).normalized;
-        guideStage.transform.SetPositionAndRotation(
-            rig.Head.position + flat * 0.8f,
-            Quaternion.LookRotation(-flat, Vector3.up)
-        );
-        var demo = new GhostDemo("Demo", guideStage.transform);
-        var fails = new System.Collections.Generic.List<string>();
-        var notes = new System.Collections.Generic.List<string>();
-        ControllerLabels.ForAction(
-            VRAction.SpectateNext,
-            VRInput.LeftHanded,
-            LocalHold.ItemInLeftHand,
-            out bool spectateLeft,
-            out _
-        );
-        foreach (
-            var topic in new[]
-            {
-                GuideTopic.Ping,
-                GuideTopic.Mic,
-                GuideTopic.Mute,
-                GuideTopic.Spectate,
-            }
-        )
-        {
-            demo.Play(topic);
-            var check = new GhostCheck();
-            float until = Now + GuideTable.Get(topic).Loop + 0.2f;
-            while (Now < until)
-            {
-                demo.Tick(Time.unscaledDeltaTime, 1f, rig.Head);
-                check.Sample(demo, spectateLeft);
-                yield return null;
-            }
-            notes.Add($"{topic}: {demo.SoundsPlayed} cue sounds");
-            if (!demo.Alive || demo.Topic != topic)
-                fails.Add($"{topic} demo not showing");
-            else if (demo.SoundsPlayed < 1)
-                fails.Add($"{topic} played no cue sound in a loop");
-            else if (check.Wrong(topic) is { } wrong)
-                fails.Add($"{topic} demo shows the wrong gesture: {wrong}");
-        }
-        demo.Destroy();
-        Conclude(fails, notes);
-    }
-
-    /// <summary>What the ghost must show for a topic (<see cref="Wrong"/>), checked against the mechanic itself rather
-    /// than against GuideTable: the upper button lit for the ping, a closed hand inside the talk gesture's
-    /// mouth radius (MouthGesture), an open hand there for mute, and the stick lit on the hand the spectate binding
-    /// reads (BindingTable.Default) and never on the other. Accumulates one loop's frames.</summary>
-    sealed class GhostCheck
-    {
-        public bool PingButton,
-            FistAtMouth,
-            OpenAtMouth,
-            StickOnBound,
-            StickOnOther;
-
-        public void Sample(GhostDemo demo, bool spectateLeft)
-        {
-            float radius = new MouthGesture().Radius * GhostDemo.StageScale;
-            var mouth = demo.MouthPosition;
-            foreach (bool left in new[] { true, false })
-            {
-                bool grip = demo.PadLit(left, GuideButton.Grip);
-                if (demo.PadLit(left, GuideButton.Upper))
-                    PingButton = true;
-                if (Vector3.Distance(demo.PadPosition(left), mouth) <= radius)
-                {
-                    FistAtMouth |= grip;
-                    OpenAtMouth |= !grip;
-                }
-                if (demo.PadLit(left, GuideButton.Stick))
-                {
-                    StickOnBound |= left == spectateLeft;
-                    StickOnOther |= left != spectateLeft;
-                }
-            }
-        }
-
-        public string Wrong(GuideTopic topic) =>
-            topic switch
-            {
-                GuideTopic.Ping when !PingButton => "no ghost hand taps the upper button",
-                GuideTopic.Mic when !FistAtMouth => "no closed ghost hand at the mouth",
-                GuideTopic.Mute when !OpenAtMouth => "no open ghost hand over the mouth",
-                GuideTopic.Mute when FistAtMouth => "a closed hand at the mouth (that talks)",
-                GuideTopic.Spectate when !StickOnBound =>
-                    "the stick never lit on the spectate hand",
-                GuideTopic.Spectate when StickOnOther =>
-                    "the stick lit on the hand spectate ignores",
-                _ => null,
-            };
     }
 
     /// <summary>The controllers as vr.70 began (tracking space), before <see cref="ScreenHandStep"/> scripted them: on a

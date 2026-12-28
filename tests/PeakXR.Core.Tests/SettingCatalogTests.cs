@@ -98,6 +98,17 @@ public class SettingCatalogTests
     }
 
     [Fact]
+    public void TheGuidePage_IsAboutTheTrainingIsland()
+    {
+        var page = SettingCatalog.Page(SettingCatalog.GuidePage);
+        Assert.Equal("Training", page.Title);
+        Assert.Equal(
+            "Learn the VR moves on a small island, one short lesson at a time.",
+            page.Hint
+        );
+    }
+
+    [Fact]
     public void EveryPageTitle_IsSet() =>
         Assert.All(SettingCatalog.Pages, p => Assert.False(string.IsNullOrWhiteSpace(p.Title)));
 
@@ -140,6 +151,7 @@ public class SettingCatalogTests
         Assert.Equal(
             [
                 SettingCatalog.ItemsBeltPage,
+                SettingCatalog.GuidePage,
                 SettingCatalog.SetupPage,
                 SettingCatalog.HelpTroubleshootingPage,
             ],

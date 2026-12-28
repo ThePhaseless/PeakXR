@@ -39,7 +39,7 @@ internal sealed partial class SelfTestRunner
     /// left and keeps its smallest text at <see cref="ReadableText.MinDegrees"/> (the game fills the page in
     /// <c>OnEnable</c>, while the canvas still has the main page's scale). So does every section, with no text, section name
     /// or caption cut. The menu stands still: what it measures, and so its place, is the same in every section, with every
-    /// page's button open, before a practice and in the setup. Then a menu 2.4 m wide and <c>UI.TextScale</c> 1.5 and 2,
+    /// page's button open and in the setup. Then a menu 2.4 m wide and <c>UI.TextScale</c> 1.5 and 2,
     /// each changed with the window open. Shots of every section for the picture check (#178). The caller puts the settings
     /// back.
     /// </summary>
@@ -126,15 +126,9 @@ internal sealed partial class SelfTestRunner
         MoreOpen(open: false);
         if (!GuideRows.Shown)
         {
-            check.Notes.Add("practice view and setup not judged: ui.guide not shown");
+            check.Notes.Add("setup not judged: ui.guide not shown");
             yield break;
         }
-        GuideRows.ComfortFirst = true;
-        GuideRows.Rebuild();
-        yield return Wait(0.7f);
-        JudgeWindow(check, "the choices before a practice");
-        ViewIs(check.Menu, SettingsView.Practice, "Start", check.Fails);
-        GuideRows.ComfortFirst = false;
         yield return ToBeltStep(check.Menu, check.Fails);
         yield return Wait(0.7f);
         JudgeWindow(check, "the setup's belt step");

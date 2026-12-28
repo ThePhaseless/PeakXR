@@ -157,7 +157,22 @@ internal static class PhysicalInteraction
         /// long as it stays closed and the body flies (<see cref="RetryClimb"/>).</summary>
         public bool Catching;
 
+        /// <summary>The grip closed on a hold while the other hand still held a rope or vine: it waits, pulls nothing, and
+        /// takes the hold it is on when the line is let go (<see cref="RetryClimb"/>).</summary>
+        public bool FromLine;
+
+        /// <summary>Where a <see cref="FromLine"/> fist was as the line was let go: in the world, and as tracked.</summary>
+        public Vector3 LineWorld;
+        public Vector3 LineTracked;
+
         public Hand(bool left) => Left = left;
+
+        /// <summary>No closed grip waits for a hold any more.</summary>
+        public void StopWaiting()
+        {
+            FromLine = Catching = false;
+            ClimbRetryUntil = -10f;
+        }
     }
 
     /// <summary>The trigger's and the mouth's last input to the held item's primary, and the primary they made
@@ -395,7 +410,8 @@ internal static class PhysicalInteraction
 
     internal static Vector3 LastThrowBody { get; private set; }
 
-    /// <summary>Hand throws since start; the VR practice counts its throw station with it.</summary>
+    /// <summary>Hand throws since start. The training island's Hands lesson tells its throw step and its set-down
+    /// step by it.</summary>
     public static int ThrowCount { get; private set; }
 
     public static void ConsumeThrow() => throwFrame = -10;
@@ -405,9 +421,9 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// This hand holds something through its grip, so opening it lets go: a wall climb (through its top-out walk), a
-    /// rope, vine or handle, the second hand on the held item, the held item itself when opening drops it
-    /// (<c>ReleaseToDrop</c>, armed), a friend it lifts, or your own pack it carries (Inventory.PackHold, Held or
-    /// Worn). What <see cref="GripToggle"/> may latch.
+    /// rope, vine or handle, a hold it waits on beside a rope (<see cref="Hand.FromLine"/>), the second hand on the held
+    /// item, the held item itself when opening drops it (<c>ReleaseToDrop</c>, armed), a friend it lifts, or your own pack
+    /// it carries (Inventory.PackHold, Held or Worn). What <see cref="GripToggle"/> may latch.
     /// </summary>
     internal static bool GripHolds(bool left)
     {
@@ -422,6 +438,7 @@ internal static class PhysicalInteraction
                 && InteractConfig.Instance.ReleaseToDrop
             )
             || WorldGripHolds(left)
+            || hand.FromLine
             || Inventory.PackHold.Instance.Carrying(left);
     }
 
@@ -493,6 +510,7 @@ internal static class PhysicalInteraction
         hand.Confirmed = false;
         pickupHand = hand;
         pickupItem = item;
+        Asked(item);
         pickupUntil = now + 3f;
         if (pocketing)
             pocketingUntil = now + 3f;
@@ -524,7 +542,9 @@ internal static class PhysicalInteraction
                 hand.ReleaseTaker = null;
                 hand.ReleaseOwnGrip = false;
                 hand.PressTaker = null;
+                hand.StopWaiting();
             }
+            AskedItems.Clear();
             physicalClimb = false;
             Climb.ClimbHands.Forget();
             climbInput = Vector2.zero;
@@ -709,10 +729,49 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>The same item, though a pickup equips a new object for it (CharacterItems.cs:516-534): the ground copy
-    /// and the held one share their instance data (Item.cs:191, passed through Player.AddItem, Item.cs:617). A
-    /// same-type item handed over has its own.</summary>
+    /// and the held one share their instance data (Item.cs:191, passed through Player.AddItem, Item.cs:617;
+    /// <see cref="TakeSlotData"/>). A same-type item handed over has its own.</summary>
     private static bool SameInstance(Item a, Item b) =>
         a == b || (a.data != null && b.data != null && a.data.guid == b.data.guid);
+
+    /// <summary>The items pickups asked the master for, by a grip or by the game's interact, in that order: it answers in the
+    /// same one, and both hands may ask before the first answer.</summary>
+    private static readonly System.Collections.Generic.List<Item> AskedItems = new();
+
+    private static void Asked(Item item)
+    {
+        AskedItems.RemoveAll(static gone => gone == null);
+        // The game's interact repeats every frame the grip holds it.
+        if (!AskedItems.Contains(item))
+            AskedItems.Add(item);
+    }
+
+    /// <summary>
+    /// The master put an asked item into <paramref name="slotID"/>: its ground copy, which the grip still knows it by, takes the
+    /// data the slot has, so <see cref="SameInstance"/> knows the held one that comes. The copy's own may differ or be missing: each
+    /// game makes it in Item.Start (Item.cs:458-469), and Peak/ItemOptimizationManager.cs:86-99 can switch that script off
+    /// before it starts, so the slot got new data (Player.cs:93-97). Only a copy that is hidden and still there, as it is while
+    /// the master answers (Item.cs:590, :622-623): one denied lies there again, and one another player got is destroyed.
+    /// </summary>
+    private static void TakeSlotData(byte slotID)
+    {
+        var slot = Character.localCharacter.player.GetItemSlot(slotID);
+        if (slot == null || slot.IsEmpty())
+            return;
+        for (int i = 0; i < AskedItems.Count; i++)
+        {
+            var asked = AskedItems[i];
+            if (asked == null || asked.gameObject.activeSelf)
+                continue;
+            // What the master adds (Item.cs:615).
+            var kind = asked.isSecretlyOtherItemPrefab;
+            if ((kind != null ? kind : asked).itemID != slot.prefab.itemID)
+                continue;
+            asked.data = slot.data;
+            AskedItems.RemoveAt(i);
+            return;
+        }
+    }
 
     /// <summary>One Info line whenever the held item leaves the hand, naming the likely cause: this mod's release
     /// (drop or throw), a climb, rope, vine or carry putting it away (CharacterClimbing.cs:584), or the game.</summary>
@@ -1510,6 +1569,7 @@ internal static class PhysicalInteraction
         int cues = Affordance.Count;
         hand.Refused = false;
         hand.Armed = ReleaseArming.OnPress();
+        hand.StopWaiting();
         // A fresh close keeps what the hand holds or is about to hold.
         hand.Release.Clear();
         hand.ReleaseItem = null;
@@ -1683,9 +1743,17 @@ internal static class PhysicalInteraction
                 else
                 {
                     action = GripPressAction.None;
+                    // CanClimb is false for as long as the body is on a rope or vine (CharacterClimbing.cs:601-608), so the
+                    // hand waits on the rock for the other one to let the line go.
+                    if (OnLine(c))
+                    {
+                        hand.FromLine = true;
+                        hand.ClimbRetryUntil = now + LineWait;
+                        Affordance.Contact(hand.Left);
+                    }
                     // CanClimb is false for 0.2 s after any climb ends (CharacterClimbing.cs:595-599,
                     // Character.cs:1183-1185): a quick regrab after a drop would be lost, so it waits that out.
-                    if (RegrabCooldown(c))
+                    else if (RegrabCooldown(c))
                         hand.ClimbRetryUntil = now + RegrabWait;
                     else
                         DenyClimb(c, rig, hand.Left, pos);
@@ -1716,7 +1784,7 @@ internal static class PhysicalInteraction
         hand.AimedTaker = action == GripPressAction.Interact && ctx.PointedAtTaker;
         // Nothing takes this grip: a missed catch, or an interact on nothing or that the game swallows.
         bool unclaimed =
-            action == GripPressAction.None
+            (action == GripPressAction.None && !hand.FromLine)
             || (
                 action == GripPressAction.Interact
                 && !refusedLine
@@ -1740,11 +1808,7 @@ internal static class PhysicalInteraction
             );
         // A wall-like surface the game will not grab, and nothing else took the grip: the hand slides off it.
         else if (probeRefused && unclaimed)
-            Affordance.Deny(
-                hand.Left,
-                probePoint,
-                probeAngle > 90f ? DenyReason.Overhang : DenyReason.TooFlat
-            );
+            DenySlope(hand.Left);
         // On rock past the game's reach from the camera, or closed short of a climbable wall (rock just past the grab
         // reach would otherwise get no cue at all, VR run 64): "too far". Not yet for a grip that keeps catching in
         // the air: the body may still carry the hand into reach, and one that never gets there hears it on landing.
@@ -1837,6 +1901,14 @@ internal static class PhysicalInteraction
         );
     }
 
+    /// <summary>The probe's rock is too flat or overhangs too far for the game to grab.</summary>
+    private static void DenySlope(bool left) =>
+        Affordance.Deny(
+            left,
+            probePoint,
+            probeAngle > 90f ? DenyReason.Overhang : DenyReason.TooFlat
+        );
+
     /// <summary>The probe's rock is past the reach: past the game's reach from the camera, "too far" with where that
     /// reach ends; just past the grab reach (<see cref="HoldVerdict.Approach"/>), "too far" with the hand's reach.</summary>
     private static void DenyReach(bool left, VRRig rig, Vector3 pos, InteractConfig cfg)
@@ -1909,6 +1981,7 @@ internal static class PhysicalInteraction
             )
         )
             return true;
+        Asked(item);
         // A pack with the back slot full: Item.Interact returns before any RPC (Item.cs:578-581; HasEmptySlot is the
         // back slot for a Backpack, Player.cs:278-281), so no DenyPickupRPC comes and the cue goes here: BackTaken,
         // as the Wear slice says it, not a full belt (#400).
@@ -2161,6 +2234,8 @@ internal static class PhysicalInteraction
                 pocketingUntil = now + 3f;
             pickupHand = hand;
             pickupItem = target as Item;
+            if (pickupItem != null)
+                Asked(pickupItem);
             pickupUntil = now + 3f;
         }
     }
@@ -2175,6 +2250,7 @@ internal static class PhysicalInteraction
         hand.Confirmed = true;
         if (pickupHand == hand)
         {
+            AskedItems.Remove(pickupItem);
             pickupHand = null;
             pickupItem = null;
         }
@@ -2212,8 +2288,9 @@ internal static class PhysicalInteraction
     /// success tick or Stowed notice now, not when the item merely left the world locally (Item.cs:589).
     /// <paramref name="cue"/> false: the caller gives its own cue.</summary>
     /// <returns>Whether the hand that asked is the left one; null when no hand's pickup was waiting.</returns>
-    internal static bool? PickupAccepted(bool cue)
+    internal static bool? PickupAccepted(byte slotID, bool cue)
     {
+        TakeSlotData(slotID);
         var hand = pickupHand;
         pickupHand = null;
         pickupItem = null;
@@ -2256,6 +2333,7 @@ internal static class PhysicalInteraction
     {
         if (item == null)
             return;
+        AskedItems.Remove(item);
         var hand = pickupHand;
         if (hand == null || item != pickupItem || Time.time > pickupUntil)
         {
@@ -3423,10 +3501,22 @@ internal static class PhysicalInteraction
     /// <summary>Seconds a climb grip waits out the game's regrab cooldown while it stays closed.</summary>
     private const float RegrabWait = 0.25f;
 
+    /// <summary>The same after a rope or vine was let go. The first look past the cooldown decides either way, so the room
+    /// only covers slow frames.</summary>
+    internal const float LineWait = 0.5f;
+
+    /// <summary>How far (m) a tracked fist moves in that time and still counts as kept on its hold.</summary>
+    private const float LineStill = 0.05f;
+
+    /// <summary>This fist waits on rock beside the line the other hand holds: it takes nothing else.</summary>
+    internal static bool WaitsOnRock(bool left) => (left ? LeftHand : RightHand).FromLine;
+
+    /// <summary>On a rope or a vine (a chain is a <c>JungleVine</c> too): the game starts no wall climb from there.</summary>
+    private static bool OnLine(Character c) => c.data.isRopeClimbing || c.data.isVineClimbing;
+
     /// <summary>Only the 0.2 s after a climb ended keeps <c>CanClimb</c> false (CharacterClimbing.cs:595-610), not a
     /// rope or vine.</summary>
-    private static bool RegrabCooldown(Character c) =>
-        c.data.sinceClimb < 0.2f && !c.data.isRopeClimbing && !c.data.isVineClimbing;
+    private static bool RegrabCooldown(Character c) => c.data.sinceClimb < 0.2f && !OnLine(c);
 
     /// <summary>Longest a closed climb grip waits for the body to recover from a tumble: control from 0 to the
     /// game's climb hold takes 0.5 s (<see cref="TraversalRefusal.ClimbHoldWait"/>).</summary>
@@ -3470,11 +3560,23 @@ internal static class PhysicalInteraction
     /// (<see cref="Hand.Catching"/>) probes every frame while it stays closed and the body flies, and climbs on the
     /// first hold once the body can hold a climb. So does a hand still closed on its rescue hook when the pull lets go
     /// (<see cref="CatchWithHookHand"/>): it keeps its grab until a climb starts, so a release short of one still drops.
+    /// A grip on a hold beside the line the other hand holds (<see cref="Hand.FromLine"/>) waits until that line is let go,
+    /// then has the cooldown's time: off the hold by then it takes nothing.
     /// </summary>
     private static void RetryClimb(Hand hand, Character c, VRRig rig, InteractConfig cfg, float now)
     {
         if (hand.ClimbRetryUntil < 0f)
+        {
+            hand.FromLine = false;
             return;
+        }
+        if (hand.FromLine && OnLine(c) && hand.Grip.Held)
+        {
+            hand.LineWorld = rig.Hand(hand.Left).position;
+            hand.LineTracked = VRInput.Hand(hand.Left).Position;
+            hand.ClimbRetryUntil = now + LineWait;
+            return;
+        }
         // The hook hand (still on its grab) catches on its feet too, until its window ends.
         bool catching =
             hand.Catching
@@ -3510,17 +3612,38 @@ internal static class PhysicalInteraction
             || (catching && c.data.currentRagdollControll < TraversalRefusal.ClimbHoldControl)
         )
             return;
-        var hold = ProbeHold(c, rig, t.position, t, cfg, c.data.currentItem);
+        var at = t.position;
+        var hold = ProbeHold(c, rig, at, t, cfg, c.data.currentItem);
+        // The body falls and is pushed off the rock in the game's 0.2 s, and the view and the hand go with it: a fist the
+        // player has kept still is where it was when the line was let go.
+        if (
+            hand.FromLine
+            && hold.Verdict != HoldVerdict.Grab
+            && Vector3.Distance(VRInput.Hand(hand.Left).Position, hand.LineTracked) < LineStill
+        )
+        {
+            at = hand.LineWorld;
+            hold = ProbeHold(c, rig, at, t, cfg, c.data.currentItem);
+        }
         UseProbe(hold);
         if (hold.Verdict != HoldVerdict.Grab)
         {
+            if (hand.FromLine)
+                Plugin.Log.LogInfo(
+                    $"[interact] the {(hand.Left ? "left" : "right")} fist beside the line takes nothing: {hold.Verdict}, hit {hold.Hit}, {hold.Angle:0} deg"
+                );
+            // The hand is no longer on a hold the game takes: said as at a press.
+            if (hand.FromLine && probeRefused)
+                DenySlope(hand.Left);
+            else if (hand.FromLine)
+                DenyReach(hand.Left, rig, at, cfg);
             if (!catching)
                 hand.ClimbRetryUntil = -10f;
             return;
         }
         hand.ClimbRetryUntil = -10f;
         hand.Catching = false;
-        if (StartClimb(c, rig, t.position, cfg))
+        if (StartClimb(c, rig, at, cfg))
         {
             // The hook hand drew its hook from a slot: that grip ends here, not at the release, or the slot's draw
             // (BodyInventory.drawSlot) stays on the hand (#21). Not holding, so the extension never holsters for it.
@@ -3531,7 +3654,7 @@ internal static class PhysicalInteraction
             CatchPulse(hand.Left, hold.Kind, recentFall, cfg);
         }
         else
-            DenyClimb(c, rig, hand.Left, t.position);
+            DenyClimb(c, rig, hand.Left, at);
     }
 
     /// <summary>What a grip at the hand would meet: the one probe behind the chalk ring, the grip and its refusals.</summary>

@@ -95,7 +95,7 @@ public class StartHeightTests
     [Fact]
     public void NoBody_WaitsSilently()
     {
-        // Every StartHeightAbsent term (no body, menu, practice, wake-up, headset off, a recenter on its way) is present
+        // Every StartHeightAbsent term (no body, menu, training island, wake-up, headset off, a recenter on its way) is present
         // false: nothing goes up and nothing is said, however long it lasts.
         var sh = new StartHeight();
         sh.Arm();

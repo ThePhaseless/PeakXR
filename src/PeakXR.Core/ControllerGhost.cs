@@ -367,21 +367,6 @@ public sealed partial class ControllerGhostModel
     public static float Shade(Vector3 gripNormal) =>
         0.55f + 0.45f * MathF.Max(0f, Vector3.Dot(gripNormal, Light));
 
-    /// <summary>The control a VR Guide demo button means; false for <see cref="GuideButton.None"/>.</summary>
-    public static bool ControlFor(GuideButton b, out VRControl c)
-    {
-        c = b switch
-        {
-            GuideButton.Grip => VRControl.Grip,
-            GuideButton.Trigger => VRControl.Trigger,
-            GuideButton.Lower => VRControl.Primary,
-            GuideButton.Upper => VRControl.Secondary,
-            GuideButton.Menu => VRControl.Menu,
-            _ => VRControl.StickClick,
-        };
-        return b != GuideButton.None;
-    }
-
     /// <summary>webxr-input-profiles node names that can stand for <paramref name="c"/>, best first.</summary>
     internal static string[] NodeCandidates(VRControl c) =>
         c switch
@@ -669,7 +654,7 @@ public sealed partial class ControllerGhostModel
 
 /// <summary>
 /// Fades a ghost model in while hints show and out after them. It lingers a moment after the last hint, so a hint
-/// that blinks (a guide demo between loops) does not make the model pop.
+/// that blinks does not make the model pop.
 /// </summary>
 public sealed class ControllerGhostFade
 {

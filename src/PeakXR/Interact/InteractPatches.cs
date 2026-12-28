@@ -526,7 +526,10 @@ internal static class InteractPatches
                     c.data.currentItem != null
                         && !Inventory.PackHold.Instance.IsHeldCarry(c.data.currentItem)
                 );
-                bool? asked = PhysicalInteraction.PickupAccepted(cue: cue == PickupCue.Success);
+                bool? asked = PhysicalInteraction.PickupAccepted(
+                    slotID,
+                    cue: cue == PickupCue.Success
+                );
                 bool left = asked ?? !LocalHold.ItemInLeftHand;
                 if (slotID == 3)
                 {

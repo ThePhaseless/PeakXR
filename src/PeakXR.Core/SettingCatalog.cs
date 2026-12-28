@@ -149,7 +149,7 @@ public static class SettingCatalog
 
     public const string HelpPage = "PEAKXR_PAGE_HELP";
 
-    /// <summary>Filled by the guide (practice and demos), not by catalog rows.</summary>
+    /// <summary>Filled by the guide (the training island and its lessons), not by catalog rows.</summary>
     public const string GuidePage = "PEAKXR_PAGE_HELP_GUIDE";
 
     /// <summary>The first-run page, filled from <see cref="SetupKeys"/>, then <see cref="SetupBeltKeys"/>.</summary>
@@ -205,7 +205,12 @@ public static class SettingCatalog
         new(BodyYourPage, "Your body", BodyPage),
         new(BodyPlayersPage, "Players and voice", BodyPage),
         new(HelpPage, "Help", MainPage, icon: "QuestionMark"),
-        new(GuidePage, "Practice", HelpPage),
+        new(
+            GuidePage,
+            "Training",
+            HelpPage,
+            hint: "Learn the VR moves on a small island, one short lesson at a time."
+        ),
         new(
             SetupPage,
             "VR setup",

@@ -636,7 +636,7 @@ internal sealed partial class SelfTestRunner
     /// against the bound settings: a row whose setting carries the Hidden tag could never show (fails by name), a row with
     /// no bound setting is a mistyped key when its section is bound (fails) and a feature not installed when it is not (a
     /// note); settings the catalog does not know show under Advanced and are noted. Then the rows kept over the menu's
-    /// openings that changed meanwhile (<see cref="KeptPractice"/>, <see cref="KeptReport"/>).
+    /// openings that changed meanwhile (<see cref="KeptIsland"/>, <see cref="KeptReport"/>).
     /// </summary>
     IEnumerator SettingsAdvancedStep()
     {
@@ -677,7 +677,7 @@ internal sealed partial class SelfTestRunner
 
         try
         {
-            yield return KeptPractice(menu, fails, notes);
+            yield return KeptIsland(menu, fails, notes);
             if (stepOk)
                 yield return KeptReport(menu, fails, notes);
         }
@@ -751,7 +751,7 @@ internal sealed partial class SelfTestRunner
     {
         if (standInRun != null)
         {
-            SetPractice(null);
+            SetVisit(null);
             Destroy(standInRun);
         }
         standInRun = null;
@@ -762,52 +762,51 @@ internal sealed partial class SelfTestRunner
         failed.Feature.FailureReason = failed.Reason;
     }
 
-    static void SetPractice(PracticeRun run) =>
+    static void SetVisit(TrainingRun run) =>
         AccessTools
-            .PropertySetter(typeof(PracticeRun), nameof(PracticeRun.Current))
+            .PropertySetter(typeof(TrainingRun), nameof(TrainingRun.Current))
             .Invoke(null, new object[] { run });
 
-    /// <summary>vr.661: the Practice row was built while no practice ran. When one runs at the next opening, the kept row
-    /// has to read "Stop" in red. A stand-in on an inactive object, because a real run stopped by the player goes back to
-    /// the title.</summary>
-    IEnumerator KeptPractice(SharedSettingsMenu menu, List<string> fails, List<string> notes)
+    /// <summary>vr.661: the island's row was built while no visit ran. When one runs at the next opening, the kept row has to
+    /// read "Leave" in red. A stand-in on an inactive object, because a real visit would leave this one.</summary>
+    IEnumerator KeptIsland(SharedSettingsMenu menu, List<string> fails, List<string> notes)
     {
         if (!GuideRows.Shown)
         {
-            notes.Add("kept Practice row not judged: ui.guide not shown");
+            notes.Add("kept island row not judged: ui.guide not shown");
             yield break;
         }
         yield return GoToPage(menu, SettingCatalog.GuidePage);
         yield return AllBuilt(menu);
-        PracticeReads("Start", LookKit.Go);
+        IslandReads("Start", LookKit.Go);
         ClosePause();
         yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
         if (!stepOk)
             yield break;
-        standInRun = new GameObject("PeakXR_SelfTestPractice");
+        standInRun = new GameObject("PeakXR_SelfTestVisit");
         standInRun.SetActive(false);
-        SetPractice(standInRun.AddComponent<PracticeRun>());
+        SetVisit(standInRun.AddComponent<TrainingRun>());
         yield return OpenVRTab(SettingCatalog.GuidePage);
         if (!stepOk)
             yield break;
         yield return AllBuilt(menu);
-        PracticeReads("Stop", LookKit.Ribbon);
+        IslandReads(LessonTable.Leave, LookKit.Ribbon);
         KeptRowsRestore();
         yield return CloseAndOpen(menu);
         if (!stepOk)
             yield break;
         yield return AllBuilt(menu);
-        PracticeReads("Start", LookKit.Go);
+        IslandReads("Start", LookKit.Go);
 
-        void PracticeReads(string caption, Color plate)
+        void IslandReads(string caption, Color plate)
         {
-            var item = ItemOf(menu, "guide.Practice");
+            var item = ItemOf(menu, "guide.Island");
             var button = ButtonOf(item);
             var shown = button != null ? Caption(button) : null;
             if (shown != caption || button.colors.normalColor != plate)
-                fails.Add($"the Practice button reads '{shown}', want '{caption}' in its colour");
+                fails.Add($"the island's button reads '{shown}', want '{caption}' in its colour");
             if (item?.Setting is GuideRow row && row.Cell == null)
-                fails.Add($"the Practice row gathered last ('{caption}') has no cell");
+                fails.Add($"the island's row gathered last ('{caption}') has no cell");
         }
     }
 
@@ -856,7 +855,7 @@ internal sealed partial class SelfTestRunner
         if (before != (ItemOf(menu, id)?.Drawn, HeadingOf(menu, page)?.Title))
             fails.Add("the report does not read as before once the feature is back");
         VRTab.Place.ToggleMore(page);
-        notes.Add("kept Practice row and report line followed their changes");
+        notes.Add("kept island row and report line followed their changes");
     }
 
     /// <summary>Settings vr.662 and the belt steps (vr.664, vr.665, vr.669) change, as the config file spells them;

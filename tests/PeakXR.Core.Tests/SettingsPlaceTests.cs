@@ -28,32 +28,13 @@ public class SettingsPlaceTests
     [InlineData(SettingsView.All, false)]
     [InlineData(SettingsView.Setup, true)]
     [InlineData(SettingsView.SetupBelt, true)]
-    [InlineData(SettingsView.Practice, false)]
     public void IsSetup_IsBothSteps(SettingsView view, bool expected) =>
         Assert.Equal(expected, In(view).IsSetup);
-
-    [Theory]
-    [InlineData(SettingsView.All, SettingsView.All)]
-    [InlineData(SettingsView.Setup, SettingsView.Setup)]
-    [InlineData(SettingsView.SetupBelt, SettingsView.SetupBelt)]
-    [InlineData(SettingsView.Practice, SettingsView.All)]
-    public void Practising_EndsOnlyThePracticeView(SettingsView from, SettingsView off)
-    {
-        var place = In(from);
-        Assert.Equal(from == SettingsView.Practice, place.Practising);
-        place.Practising = false;
-        Assert.Equal(off, place.View);
-        place = In(from);
-        place.Practising = true;
-        Assert.Equal(SettingsView.Practice, place.View);
-        Assert.True(place.Practising);
-    }
 
     [Theory]
     [InlineData(SettingsView.All)]
     [InlineData(SettingsView.Setup)]
     [InlineData(SettingsView.SetupBelt)]
-    [InlineData(SettingsView.Practice)]
     public void Open_LeavesAnyViewForTheSection(SettingsView from)
     {
         var place = In(from);
@@ -71,8 +52,6 @@ public class SettingsPlaceTests
     [InlineData(SettingsView.SetupBelt, false, SettingCatalog.HelpPage)]
     [InlineData(SettingsView.All, true, null)]
     [InlineData(SettingsView.All, false, null)]
-    [InlineData(SettingsView.Practice, true, null)]
-    [InlineData(SettingsView.Practice, false, null)]
     public void EndSetup_LeavesOnlyTheSetup(SettingsView from, bool firstRun, string target)
     {
         var place = In(from);

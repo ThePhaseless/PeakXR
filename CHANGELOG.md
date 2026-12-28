@@ -7,6 +7,7 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 ### New
 
 - At menus without your scout's hands (the title, a menu while spectating) your controllers now look like the real ones, with their own colours and letters, and the scene's light and shadows fall on them. The models come from your OpenXR runtime; SteamVR offers them. Where the runtime has none, you see a plain dark controller without letters, now lit by the scene too. A button you press still turns amber. `UI.ControllerModel` turns these off together with the see-through controller at button hints, which looks as before.
+- Training island: a small beach with a campfire where you learn the VR controls by using them. Start it from Settings, Help, Training, or say yes when the title asks once. A signpost or a row in Help starts a lesson, a board shows the steps and a bar fills as you do them. The moves that take a knack, such as going from a rope to the rock, are done three times. There are six lessons, and you can repeat each of them: First steps, Hands and items, Climbing, Camp, Team (with a friend the game moves for you) and Tools. The island runs solo and offline and changes no badges, stats or quicksave. It replaces the VR Guide: its demos and the practice in the airport are gone.
 - "Find a setting" in the VR settings: type part of a name and only the rows that match stay, the Advanced ones included. (#455)
 
 ### Changed
@@ -35,6 +36,11 @@ Numbers like #355 are issues at https://github.com/ThePhaseless/PeakXR/issues. R
 - When SteamVR quits during play, the game always keeps running flat. On OpenVR it used to close.
 - Foveated rendering now works on Direct3D 12 and Vulkan, in the middle of your view or following your eyes on a headset with eye tracking. It needs an RTX 20 or RX 6000 card or newer. Before, it changed nothing on Direct3D 12 and filled Unity's log with errors, and it stayed off on Vulkan with most headsets. With the default `Render.Foveation` 0.5 the edges of your view are now coarser; menus and text stay sharp. Turning it on or off applies at once. While it runs, `Render.MSAA` is held at 1, now on Vulkan with any headset too. (#225, #6)
 - On Direct3D 12 the loading picture stays up in the headset while the game loads. Before, a level load could leave the headset without a new picture for over 4 s. The loading room now stays in place when you turn your head, but its ring still stops during the longest part of a load. Direct3D 11 and Vulkan work as before. `XR.KeepPicture` in the config file turns it off. (#434)
+
+### Fixed
+
+- From a rope, vine or chain to the rock: close your free hand on the rock, then let the line go, and that hand holds you. Before, the grip on the rock was lost without a sign and you fell.
+- Opening your hand drops the item it picked up, also one that had lain untouched since the level loaded. Some of those stayed in the open hand.
 
 If you update by hand, delete `BepInEx/plugins/PeakXR` and `BepInEx/patchers/PeakXR` before you copy the new version.
 

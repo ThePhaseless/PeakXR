@@ -104,7 +104,7 @@ public sealed class StartHeight
 
     /// <summary>One frame.</summary>
     /// <param name="present">There is a body and the player can be told (headset on, view on the body, conscious, no
-    /// menu, no practice); only such frames count toward the waiting notice.</param>
+    /// menu, no training island); only such frames count toward the waiting notice.</param>
     /// <param name="ready">The player stands idle and can see and answer the prompt; false hides a prompt that is
     /// up.</param>
     /// <param name="clear">No blink is running or due; it only delays the prompt going up.</param>

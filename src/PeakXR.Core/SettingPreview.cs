@@ -144,7 +144,7 @@ public sealed class PreviewClock
         dwell = -1f;
     }
 
-    /// <summary>Shows for <paramref name="seconds"/>: a VR Guide demo runs for whole loops, longer than a preview.</summary>
+    /// <summary>Shows for <paramref name="seconds"/>, which may be longer than a preview.</summary>
     public void Play(float seconds)
     {
         duration = remaining = seconds;
@@ -166,7 +166,7 @@ public sealed class PreviewClock
     }
 
     /// <summary>Advances time; true on the frame a hover has rested long enough to start its preview. A hover waits
-    /// for a change or demo on show to end, so resting on a row never cuts one short.</summary>
+    /// for a change on show to end, so resting on a row never cuts one short.</summary>
     public bool Tick(float dt)
     {
         if (remaining > 0f)
