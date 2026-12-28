@@ -1274,7 +1274,7 @@ Run one section with `-peakxr-selftest-only set.Comfort`, or every section with 
 
 ### Building XRMimic
 
-PeakXR needs fixes that are not in XRMimic's release 0.1.0. They wait for review as pull requests to `rdeioris/XRMimic`; until they are merged, build the package from a clone of the fork https://github.com/ThePhaseless/XRMimic at commit 53f994d or later. An older commit does not do: 53f994d is the one that makes the package build on x86_64 Linux.
+PeakXR needs fixes that are not in XRMimic's release 0.1.0. They wait for review as pull requests to `rdeioris/XRMimic`; until they are merged, build the package from a clone of the fork https://github.com/ThePhaseless/XRMimic at commit 923a8f3 of its `main` or later. An older commit does not do: 923a8f3 no longer waits for its second device on the game's own Direct3D 12 queue, which could freeze the game.
 
 Run these commands in that checkout:
 
@@ -1286,7 +1286,7 @@ podman build -t xrmimic-build tools/linux && podman run --rm --security-opt labe
 mkdir -p ~/.local/share/peakxr-rig && cp -rT target/package/XRMimic-windows-x64-gnu ~/.local/share/peakxr-rig/xrmimic-$(git rev-parse --short HEAD) && ln -sfn xrmimic-$(git rev-parse --short HEAD) ~/.local/share/peakxr-rig/xrmimic
 ```
 
-The package folder is then called `xrmimic-53f994d`, or after the later commit it was built from, and `xrmimic` links to it. Keep the `-T`: when the folder exists already, a plain `cp -r` puts the new package inside it and the rig goes on with the old DLL. Each `result.txt` names the folder and the DLL's hash. Windows uses a copy of the same folder.
+The package folder is then called `xrmimic-923a8f3`, or after the later commit it was built from, and `xrmimic` links to it. Keep the `-T`: when the folder exists already, a plain `cp -r` puts the new package inside it and the rig goes on with the old DLL. Each `result.txt` names the folder and the DLL's hash. Windows uses a copy of the same folder.
 
 ### On Linux
 
