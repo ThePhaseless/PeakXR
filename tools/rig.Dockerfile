@@ -1,6 +1,6 @@
 # What PEAK needs around it for tools/rig.py: gamescope, X and the libraries Proton loads. The NVIDIA driver, Steam,
 # Proton and the game are mounted from the host at each run, so no account data and no driver version is in the image.
-FROM registry.fedoraproject.org/fedora:44@sha256:ec3e1c1d904bd7493182ad0467cc017c1108a4c97f254c3cd8a88eeff9526057
+FROM registry.fedoraproject.org/fedora:44@sha256:b9f0e85b6a0a26f115299c7ec0449552699a759b12d06ae35caf170c0ebdcb31
 RUN dnf -y -q install --setopt=install_weak_deps=False gamescope python3 xorg-x11-server-Xwayland \
     vulkan-loader vulkan-loader.i686 mesa-vulkan-drivers mesa-libGL mesa-libEGL freetype freetype.i686 fontconfig \
     libXcursor libXi libXrandr libXcomposite libXext libXfixes libXxf86vm libXrender libXinerama gnutls \
